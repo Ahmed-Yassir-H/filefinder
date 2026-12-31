@@ -6,6 +6,12 @@ name: Installers
 on:
   push:
     tags: ["v*"]
+  # To build again for a version that already has a tag.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The version tag, such as v1.0.0
+        required: true
 
 permissions:
   contents: read
@@ -20,7 +26,7 @@ jobs:
       - name: Create an empty draft release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "FileFinder $TAG" --notes "Draft. See README.md for how to install."
@@ -61,9 +67,13 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           cd dist
-          file=$(ls FileFinder-*-windows-setup.exe FileFinder-*-mac.dmg 2>/dev/null | head -n 1)
+          case "$RUNNER_OS" in
+            Windows) file=$(echo FileFinder-*-windows-setup.exe) ;;
+            *) file=$(echo FileFinder-*-mac.dmg) ;;
+          esac
+          test -f "$file"
           if command -v sha256sum >/dev/null; then sha256sum "$file"; else shasum -a 256 "$file"; fi > "$file.sha256"
           gh release upload "$TAG" "$file" "$file.sha256" --repo "$GITHUB_REPOSITORY" --clobber
