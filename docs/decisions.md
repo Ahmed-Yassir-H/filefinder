@@ -30,7 +30,7 @@ Reader code receives only the bytes of a file, so it cannot change the file. Bef
 
 Limits on size, pages and time stop one huge file from blocking the rest. Files that OneDrive or iCloud would need to download are never opened.
 
-**Limit:** the PDF library runs inside the app, so a file that crashes the library would close the app. The time limit is checked between pages, not during one.
+**Update in milestone 6:** files are now read in a separate process. See decision 21.
 
 ## 6. Keyword search with SQLite FTS5
 
@@ -141,3 +141,19 @@ A small model makes mistakes, and a document can contain text that tries to give
 Ollama runs the chat model because it is easy to install on both systems, and people without it lose nothing else. Its address is written in the code as 127.0.0.1 and ignores environment variables. Ollama can also offer online models, so a model that names a remote computer is never used.
 
 Answers are written only when asked for, because each one takes several seconds of full processor use.
+
+## 21. A helper process reads the files
+
+The PDF, picture and text-recognition libraries are written in C and C++, where a harmful file can crash the whole program. They now run in a helper process. If it crashes or takes too long, that file is listed as a problem and a new helper reads the next one.
+
+The helper answers in plain JSON. Python's usual way of sending objects between processes can run code when it unpacks them, which would give a harmful file a way back into the app.
+
+**Trade-off:** starting the helper takes about a second, once.
+
+## 22. A damaged index is replaced
+
+The index can always be made again from the user's files. If it is damaged, FileFinder deletes only the index, starts a new one and asks the user to add their folders again. A temporary error, such as a locked file, never causes this.
+
+## 23. The final questions were saved before they were used
+
+Settings tuned on a set of questions fit those questions too well. The final set was written after the settings were frozen, and saved in Git before the first run. Its score was lower than the practice score, which is what an honest test should be able to show.
