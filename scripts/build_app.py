@@ -56,6 +56,18 @@ def built_program() -> Path:
     return OUTPUT / "FileFinder" / "FileFinder.exe"
 
 
+def check_details() -> None:
+    """Windows shows these details, and a signing service checks them."""
+    if sys.platform != "win32":
+        return
+    from PyInstaller.utils.win32.versioninfo import read_version_info_from_executable
+
+    details = str(read_version_info_from_executable(str(built_program())))
+    for name, value in (("ProductName", "FileFinder"), ("ProductVersion", __version__)):
+        if f"StringStruct('{name}', '{value}')" not in details:
+            raise SystemExit(f"FileFinder.exe does not say {name} {value}")
+
+
 def test_app() -> None:
     """Run the tests of the real app again, on the program that was just built."""
     environment = {**os.environ, "FILEFINDER_PROGRAM": str(built_program())}
@@ -100,6 +112,7 @@ def main() -> None:
     if not (DEFAULT_MODEL.is_installed() and ocr_is_installed()):
         raise SystemExit("Get the models first: uv run python scripts/get_model.py")
     build_app()
+    check_details()
     test_app()
     installer = make_installer()
     print(f"Ready: {installer} ({installer.stat().st_size / 1_000_000:.0f} MB)")
