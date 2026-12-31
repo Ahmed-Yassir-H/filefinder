@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from filefinder.embedder import Embedder
-from filefinder.store import Match, SnippetPart, Store, parse_query
+from filefinder.store import Filters, Match, SnippetPart, Store, parse_query
 
 log = logging.getLogger(__name__)
 
@@ -48,6 +48,7 @@ class Hit:
     name: str
     path: str
     page: int | None
+    modified_ms: int
     snippet: list[SnippetPart]
     by_words: bool
     by_meaning: bool
@@ -65,18 +66,25 @@ class Searcher:
         self._store = store
         self._embedder = embedder
 
-    def search(self, query: str, mode: Mode = Mode.COMBINED, limit: int = 20) -> SearchResults:
+    def search(
+        self,
+        query: str,
+        mode: Mode = Mode.COMBINED,
+        limit: int = 20,
+        filters: Filters | None = None,
+    ) -> SearchResults:
         terms = parse_query(query)
         if not terms:
             return SearchResults([], all_words=False, used_meaning=False)
-        meanings = None if mode is Mode.KEYWORD else self._find_meaning(query)
+        allowed = self._store.files_matching(filters or Filters())
+        meanings = None if mode is Mode.KEYWORD else self._find_meaning(query, allowed)
         words: list[Match] = []
         if mode is not Mode.MEANING:
-            words = self._store.find_words(terms, CANDIDATES, every=True)
+            words = self._store.find_words(terms, CANDIDATES, every=True, allowed=allowed)
         all_words = bool(words)
         terms = without_common_words(terms)
         if mode is not Mode.MEANING and not words and self._some_words_are_enough(meanings):
-            words = self._store.find_words(terms, CANDIDATES, every=False)
+            words = self._store.find_words(terms, CANDIDATES, every=False, allowed=allowed)
 
         hits: list[Hit] = []
         for match, by_words, by_meaning in _combine(words, meanings or []):
@@ -88,6 +96,7 @@ class Searcher:
                         passage.name,
                         passage.path,
                         passage.page,
+                        passage.modified_ns // 1_000_000,
                         passage.snippet,
                         by_words,
                         by_meaning,
@@ -97,7 +106,7 @@ class Searcher:
                 break
         return SearchResults(hits, all_words, used_meaning=meanings is not None)
 
-    def _find_meaning(self, query: str) -> list[Match] | None:
+    def _find_meaning(self, query: str, allowed: set[int] | None) -> list[Match] | None:
         """None when there is no working model, so only exact words can be used."""
         if self._embedder is None:
             return None
@@ -106,7 +115,7 @@ class Searcher:
         except Exception:
             log.warning("The model could not be used. Searching for exact words only.")
             return None
-        return self._store.find_meaning(vector, CANDIDATES, MIN_SIMILARITY)
+        return self._store.find_meaning(vector, CANDIDATES, MIN_SIMILARITY, allowed)
 
     def _some_words_are_enough(self, meanings: list[Match] | None) -> bool:
         """Matching only some words is weak evidence, and made results worse in tests.

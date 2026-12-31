@@ -7,7 +7,7 @@ is slower and happens afterwards.
 import logging
 import queue
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import Path
 
@@ -39,6 +39,7 @@ class Progress:
     done: int
     total: int
     meaning: Meaning
+    paused: bool = False
 
 
 class Indexer:
@@ -48,6 +49,8 @@ class Indexer:
         self._embedder = embedder
         self._queue: queue.Queue[int | None] = queue.Queue()
         self._stop = threading.Event()
+        self._running = threading.Event()  # cleared while paused
+        self._running.set()
         self._lock = threading.Lock()
         self._waiting: set[int] = set()
         self._progress = Progress(
@@ -64,8 +67,26 @@ class Indexer:
 
     def stop(self) -> None:
         self._stop.set()
+        self._running.set()
         self._queue.put(None)
         self._thread.join(timeout=10)
+
+    def pause(self) -> None:
+        """Finish the current file, then wait. Nothing already indexed is lost."""
+        with self._lock:
+            if not self._stop.is_set():
+                self._running.clear()
+                self._progress = replace(self._progress, paused=True)
+
+    def resume(self) -> None:
+        with self._lock:
+            self._running.set()
+            self._progress = replace(self._progress, paused=False)
+
+    def _closing(self) -> bool:
+        """Wait here while paused. True when the app is closing."""
+        self._running.wait()
+        return self._stop.is_set()
 
     def request(self, folder_id: int) -> None:
         """Ask for a scan. Asking twice before it starts does it once."""
@@ -84,14 +105,20 @@ class Indexer:
     def _set_locked(
         self, stage: Stage, done: int, total: int, meaning: Meaning | None = None
     ) -> None:
-        self._progress = Progress(stage, done, total, meaning or self._progress.meaning)
+        self._progress = replace(
+            self._progress,
+            stage=stage,
+            done=done,
+            total=total,
+            meaning=meaning or self._progress.meaning,
+        )
 
     def _set(self, stage: Stage, done: int, total: int, meaning: Meaning | None = None) -> None:
         with self._lock:
             self._set_locked(stage, done, total, meaning)
 
     def _run(self) -> None:
-        while (folder_id := self._queue.get()) is not None and not self._stop.is_set():
+        while (folder_id := self._queue.get()) is not None and not self._closing():
             with self._lock:
                 self._waiting.discard(folder_id)
                 self._set_locked(Stage.READING, 0, 0)
@@ -124,7 +151,7 @@ class Indexer:
                 self._store,
                 folder,
                 self._data_dir,
-                should_stop=self._stop.is_set,
+                should_stop=self._closing,
                 on_progress=lambda done, total: self._set(Stage.READING, done, total),
             )
 
@@ -132,7 +159,7 @@ class Indexer:
         total = self._store.count_without_vectors()
         done = 0
         last_id = 0
-        while not self._interrupted():
+        while not self._closing() and not self._interrupted():
             chunks = self._store.chunks_without_vectors(last_id, CHUNKS_AT_ONCE)
             if not chunks:
                 break

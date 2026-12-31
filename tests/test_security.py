@@ -24,6 +24,7 @@ def make_app(folder: Path) -> FastAPI:
         data_dir=folder / "data",
         pick_folder=None,
         embedder=None,
+        launch=lambda _: None,
     )
 
 
@@ -38,7 +39,12 @@ def client(tmp_path: Path) -> Iterator[TestClient]:
 def test_correct_token_is_accepted(client: TestClient) -> None:
     response = client.get("/api/health", headers={TOKEN_HEADER: TOKEN})
     assert response.status_code == 200
-    assert response.json() == {"status": "ok", "version": __version__, "can_browse": False}
+    assert response.json() == {
+        "status": "ok",
+        "version": __version__,
+        "can_browse": False,
+        "theme": "system",
+    }
 
 
 @pytest.mark.parametrize("token", [None, "", "wrong", TOKEN + "x"])

@@ -13,6 +13,7 @@ import uvicorn
 from filefinder.app import create_app
 from filefinder.embedder import LazyEmbedder
 from filefinder.models import DEFAULT_MODEL
+from filefinder.opener import open_with_default_program
 from filefinder.paths import data_dir
 from filefinder.security import new_token
 
@@ -79,6 +80,7 @@ def main() -> None:
         static_dir=INTERFACE_DIR,
         data_dir=data_dir(),
         pick_folder=None if args.no_window else choose_folder,
+        launch=open_with_default_program,
         embedder=LazyEmbedder(DEFAULT_MODEL) if DEFAULT_MODEL.is_installed() else None,
     )
     server = uvicorn.Server(uvicorn.Config(app, log_level="warning", access_log=False))

@@ -106,10 +106,15 @@ def is_online_only(info: os.stat_result) -> bool:
     return False
 
 
-def read_inside(root: Path, path: Path) -> bytes:
-    """Read a file, but only if it is an ordinary file really inside `root`."""
+def ensure_inside(root: Path, path: Path) -> None:
+    """Refuse links and anything that is not really inside `root`."""
     if path.resolve(strict=True) != path or not path.is_relative_to(root):
         raise PermissionError("This file is outside the chosen folder.")
+
+
+def read_inside(root: Path, path: Path) -> bytes:
+    """Read a file, but only if it is an ordinary file really inside `root`."""
+    ensure_inside(root, path)
     flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
     with os.fdopen(os.open(path, flags), "rb") as file:
         info = os.fstat(file.fileno())
@@ -135,26 +140,61 @@ def scan_folder(
         # Perhaps an unplugged drive. Keep what we know instead of deleting it.
         store.set_folder_problem(folder.id, "This folder cannot be opened right now.")
         return
-    store.set_folder_problem(folder.id, "")
+    if folder.problem:
+        store.set_folder_problem(folder.id, "")
 
     known = store.files(folder.id)
     found = {str(path) for path in listing.files}
-    store.remove_files(
-        path
-        for path in known
+    gone = [
+        record
+        for path, record in known.items()
         if path not in found
         and not any(Path(path).is_relative_to(bad) for bad in listing.unreadable_folders)
-    )
+    ]
+    renames = _Renames(gone, [path for path in listing.files if str(path) not in known])
+    store.remove_files(record.path for record in gone if record not in renames)
 
     total = len(listing.files)
     on_progress(0, total)
     for done, path in enumerate(listing.files, start=1):
-        if should_stop() or not _update_file(store, folder, path, known.get(str(path))):
+        if should_stop() or not _update_file(store, folder, path, known.get(str(path)), renames):
             return
         on_progress(done, total)
+    store.remove_files(renames.not_found())
 
 
-def _update_file(store: Store, folder: Folder, path: Path, old: FileRecord | None) -> bool:
+class _Renames:
+    """Recognises files that only moved, so their text is not worked out again."""
+
+    def __init__(self, gone: list[FileRecord], new: list[Path]) -> None:
+        # A rename keeps the size, so other missing files can be forgotten at once.
+        sizes = set()
+        for path in new:
+            try:
+                sizes.add((path.suffix.lower(), path.lstat().st_size))
+            except OSError:
+                continue
+        self._possible: dict[tuple[str, str], list[FileRecord]] = {}
+        for record in gone:
+            extension = Path(record.path).suffix.lower()
+            if record.sha256 and (extension, record.size) in sizes:
+                self._possible.setdefault((extension, record.sha256), []).append(record)
+
+    def __contains__(self, record: FileRecord) -> bool:
+        return any(record in records for records in self._possible.values())
+
+    def take(self, path: Path, digest: str) -> FileRecord | None:
+        """The missing file with this exact content. Each is used only once."""
+        records = self._possible.get((path.suffix.lower(), digest))
+        return records.pop(0) if records else None
+
+    def not_found(self) -> list[str]:
+        return [record.path for records in self._possible.values() for record in records]
+
+
+def _update_file(
+    store: Store, folder: Folder, path: Path, old: FileRecord | None, renames: _Renames
+) -> bool:
     """Index one file if needed. False means the folder has been removed."""
     size = modified_ns = 0
     digest = ""
@@ -188,6 +228,10 @@ def _update_file(store: Store, folder: Folder, path: Path, old: FileRecord | Non
     if old is not None and old.sha256 == digest:
         store.touch_file(FileRecord(str(path), size, modified_ns, digest, old.status))
         return True
+    if old is None and (previous := renames.take(path, digest)) is not None:
+        moved = FileRecord(str(path), size, modified_ns, digest, previous.status)
+        if store.rename_file(previous.path, moved):
+            return True
     try:
         document = read_document(path.suffix.lower(), data)
     except UnreadableDocument as error:

@@ -86,6 +86,18 @@ CREATE TRIGGER vectors_removed AFTER DELETE ON vectors BEGIN
     UPDATE state SET vectors_changed = vectors_changed + 1;
 END;
 """,
+    # Version 3 adds settings, and renaming a file without reading it again.
+    """
+CREATE TABLE settings (
+    name TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+CREATE TRIGGER chunks_renamed AFTER UPDATE OF name ON chunks BEGIN
+    INSERT INTO chunks_fts(chunks_fts, rowid, text, name)
+    VALUES ('delete', old.id, old.text, old.name);
+    INSERT INTO chunks_fts(rowid, text, name) VALUES (new.id, new.text, new.name);
+END;
+""",
 )
 SCHEMA_VERSION = len(_UPGRADES)
 
@@ -117,6 +129,16 @@ class SnippetPart:
 
 
 @dataclass(frozen=True)
+class Filters:
+    """Limits a search to some files. The defaults allow every file."""
+
+    extensions: frozenset[str] = frozenset()
+    folder_id: int | None = None
+    modified_from_ns: int | None = None
+    modified_before_ns: int | None = None
+
+
+@dataclass(frozen=True)
 class Match:
     """The best passage of one file, for one way of searching."""
 
@@ -132,6 +154,7 @@ class Passage:
     name: str
     path: str
     page: int | None
+    modified_ns: int
     snippet: list[SnippetPart]
 
 
@@ -203,16 +226,40 @@ class Store:
         """Forget a folder. This deletes index data only, never the user's files."""
         with self._connect() as db:
             removed = db.execute("DELETE FROM folders WHERE id = ?", (folder_id,)).rowcount
+        self._forget_leftovers()
+        return removed > 0
+
+    def erase_all(self) -> None:
+        """Delete all app data. The user's own files are never touched."""
+        with self._connect() as db:
+            db.execute("DELETE FROM folders")
+            db.execute("DELETE FROM settings")
+        with self._connect() as db:
+            # Rebuild the file, so it becomes small and holds nothing old.
+            db.execute("VACUUM")
+        self._forget_leftovers()
+
+    def _forget_leftovers(self) -> None:
         with self._connect() as db:
             # Empty the side file too, so removed text does not linger there.
             db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
         with self._copy_lock:
             self._copy = None
-        return removed > 0
 
     def set_folder_problem(self, folder_id: int, problem: str) -> None:
         with self._connect() as db:
             db.execute("UPDATE folders SET problem = ? WHERE id = ?", (problem, folder_id))
+
+    # Settings
+
+    def setting(self, name: str, default: str) -> str:
+        with self._connect() as db:
+            row = db.execute("SELECT value FROM settings WHERE name = ?", (name,)).fetchone()
+            return str(row[0]) if row else default
+
+    def save_setting(self, name: str, value: str) -> None:
+        with self._connect() as db:
+            db.execute("INSERT OR REPLACE INTO settings VALUES (?, ?)", (name, value))
 
     # Files
 
@@ -262,6 +309,52 @@ class Store:
                 (record.size, record.modified_ns, record.path),
             )
 
+    def rename_file(self, old_path: str, record: FileRecord) -> bool:
+        """The same file has a new name or place, so keep its text and meanings."""
+        name = Path(record.path).name
+        with self._connect() as db:
+            row = db.execute(
+                """UPDATE files SET path = ?, name = ?, size = ?, modified_ns = ?
+                   WHERE path = ? RETURNING id""",
+                (record.path, name, record.size, record.modified_ns, old_path),
+            ).fetchone()
+            if row is None:
+                return False
+            db.execute("UPDATE chunks SET name = ? WHERE file_id = ?", (name, row[0]))
+        return True
+
+    def location(self, file_id: int) -> tuple[Path, Path] | None:
+        """The chosen folder and full path of a file."""
+        with self._connect() as db:
+            row = db.execute(
+                """SELECT folders.path, files.path
+                   FROM files JOIN folders ON folders.id = files.folder_id WHERE files.id = ?""",
+                (file_id,),
+            ).fetchone()
+            return (Path(row[0]), Path(row[1])) if row else None
+
+    def files_matching(self, filters: Filters) -> set[int] | None:
+        """The files a search may show. None means every file."""
+        if filters == Filters():
+            return None
+        with self._connect() as db:
+            rows = db.execute(
+                """SELECT id, name FROM files
+                   WHERE (:folder IS NULL OR folder_id = :folder)
+                   AND (:first IS NULL OR modified_ns >= :first)
+                   AND (:before IS NULL OR modified_ns < :before)""",
+                {
+                    "folder": filters.folder_id,
+                    "first": filters.modified_from_ns,
+                    "before": filters.modified_before_ns,
+                },
+            )
+            return {
+                file_id
+                for file_id, name in rows
+                if not filters.extensions or Path(name).suffix.lower() in filters.extensions
+            }
+
     def remove_files(self, paths: Iterable[str]) -> None:
         with self._connect() as db:
             db.executemany("DELETE FROM files WHERE path = ?", ((path,) for path in paths))
@@ -300,6 +393,8 @@ class Store:
             ).fetchall()
 
     def save_vectors(self, parts: Sequence[Part], vectors: Vectors) -> None:
+        # An invalid number would make comparisons meaningless. Zero never matches.
+        vectors = np.nan_to_num(vectors, nan=0.0, posinf=0.0, neginf=0.0)
         with self._connect() as db:
             # A file can be removed while its meaning is being worked out.
             db.executemany(
@@ -331,7 +426,14 @@ class Store:
 
     # Search
 
-    def find_words(self, terms: Sequence[str], limit: int, *, every: bool) -> list[Match]:
+    def find_words(
+        self,
+        terms: Sequence[str],
+        limit: int,
+        *,
+        every: bool,
+        allowed: set[int] | None = None,
+    ) -> list[Match]:
         """Best passage per file. Text counts twice as much as the file name."""
         if not terms:
             return []
@@ -345,13 +447,17 @@ class Store:
                 (_expression(terms, every=every),),
             )
             for row in ranked:
+                if allowed is not None and row[0] not in allowed:
+                    continue
                 best.setdefault(row[0], Match(*row))
                 if len(best) == limit:
                     break
             ranked.close()
         return list(best.values())
 
-    def find_meaning(self, query: Vectors, limit: int, min_score: float) -> list[Match]:
+    def find_meaning(
+        self, query: Vectors, limit: int, min_score: float, allowed: set[int] | None = None
+    ) -> list[Match]:
         """Best passage per file, by how close its meaning is to the question."""
         copy = self._vector_copy()
         if not copy.parts:
@@ -360,9 +466,12 @@ class Store:
         best: dict[int, Match] = {}
         for index in np.argsort(-scores, kind="stable"):
             score = float(scores[index])
-            if score < min_score or len(best) == limit:
+            # Written this way round so that an invalid score also stops the search.
+            if not score >= min_score or len(best) == limit:
                 break
             file_id, chunk_id, start, stop = copy.parts[index]
+            if allowed is not None and file_id not in allowed:
+                continue
             best.setdefault(file_id, Match(file_id, chunk_id, score, (start, stop)))
         return list(best.values())
 
@@ -370,7 +479,8 @@ class Store:
         """What to show for a result. None if the file has just been removed."""
         with self._connect() as db:
             row = db.execute(
-                """SELECT files.id, files.name, files.path, chunks.page, chunks.text
+                """SELECT files.id, files.name, files.path, chunks.page, files.modified_ns,
+                          chunks.text
                    FROM chunks JOIN files ON files.id = chunks.file_id WHERE chunks.id = ?""",
                 (match.chunk_id,),
             ).fetchone()
@@ -378,8 +488,8 @@ class Store:
                 return None
             if match.part is not None:
                 start, stop = match.part
-                text = ("…" if start else "") + row[4][start:stop]
-                text += "…" if stop < len(row[4]) else ""
+                text = ("…" if start else "") + row[5][start:stop]
+                text += "…" if stop < len(row[5]) else ""
                 snippet = highlight(text, terms)
             else:
                 marked = db.execute(
@@ -396,7 +506,7 @@ class Store:
                 if marked is None:
                     return None
                 snippet = split_snippet(marked[0])
-        return Passage(row[0], row[1], row[2], row[3], snippet)
+        return Passage(row[0], row[1], row[2], row[3], row[4], snippet)
 
 
 def parse_query(query: str) -> list[str]:

@@ -1,13 +1,16 @@
 """The whole path from adding a folder to finding words, through the server."""
 
+import os
 import time
 from collections.abc import Iterator
+from datetime import datetime
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
 from conftest import FakeEmbedder
+from filefinder import watcher
 from filefinder.app import create_app
 from filefinder.security import TOKEN_HEADER
 from make_samples import write_samples
@@ -16,7 +19,12 @@ HOST = "127.0.0.1:8765"
 
 
 @pytest.fixture
-def client(tmp_path: Path, data_dir: Path) -> Iterator[TestClient]:
+def opened() -> list[Path]:
+    return []
+
+
+@pytest.fixture
+def client(tmp_path: Path, data_dir: Path, opened: list[Path]) -> Iterator[TestClient]:
     static = tmp_path / "static"
     static.mkdir()
     app = create_app(
@@ -26,6 +34,7 @@ def client(tmp_path: Path, data_dir: Path) -> Iterator[TestClient]:
         data_dir=data_dir,
         pick_folder=lambda: "/picked",
         embedder=FakeEmbedder(),
+        launch=opened.append,
     )
     with TestClient(app, base_url=f"http://{HOST}", headers={TOKEN_HEADER: "t"}) as test_client:
         yield test_client
@@ -82,3 +91,131 @@ def test_folder_picker(client: TestClient) -> None:
 
 def test_very_long_search_is_refused(client: TestClient) -> None:
     assert client.post("/api/search", json={"text": "a" * 501}).status_code == 422
+
+
+def add(client: TestClient, folder: Path) -> int:
+    assert client.post("/api/folders", json={"path": str(folder)}).status_code == 201
+    wait_until_idle(client)
+    folders = client.get("/api/folders").json()
+    return next(int(item["id"]) for item in folders if item["path"] == str(folder))
+
+
+def set_day(path: Path, day: str) -> None:
+    noon = datetime.fromisoformat(f"{day}T12:00").timestamp()
+    os.utime(path, (noon, noon))
+
+
+def test_filters(client: TestClient, docs: Path, tmp_path: Path) -> None:
+    other = tmp_path.resolve() / "other"
+    other.mkdir()
+    for path, day in (
+        (docs / "old.txt", "2020-05-10"),
+        (docs / "new.MD", "2026-05-10"),
+        (other / "other.txt", "2026-05-11"),
+    ):
+        path.write_text("same words", encoding="utf-8")
+        set_day(path, day)
+    docs_id, other_id = add(client, docs), add(client, other)
+
+    def found(**filters: object) -> set[object]:
+        query = {"text": "same words", **filters}
+        response = client.post("/api/search", json=query)
+        assert response.status_code == 200
+        return {hit["name"] for hit in response.json()["hits"]}
+
+    assert found() == {"old.txt", "new.MD", "other.txt"}
+    assert found(extensions=[".md"]) == {"new.MD"}
+    assert found(folder_id=other_id) == {"other.txt"}
+    assert found(folder_id=docs_id, extensions=[".txt"]) == {"old.txt"}
+    # Both ends of a date range are included.
+    assert found(modified_from="2026-05-10", modified_to="2026-05-10") == {"new.MD"}
+    assert found(modified_from="2026-05-11") == {"other.txt"}
+    assert found(modified_to="2026-05-09") == {"old.txt"}
+    assert found(modified_from="0001-01-01", modified_to="9999-12-31") == found()
+    assert found(extensions=[".pdf"]) == set()
+    assert found(folder_id=999) == set()
+
+
+def test_filters_also_apply_to_meaning(client: TestClient, docs: Path) -> None:
+    (docs / "a.txt").write_text("motor insurance", encoding="utf-8")
+    (docs / "b.md").write_text("motor insurance", encoding="utf-8")
+    add(client, docs)
+    query = {"text": "vehicle cover", "mode": "meaning", "extensions": [".md"]}
+    hits = client.post("/api/search", json=query).json()["hits"]
+    assert [hit["name"] for hit in hits] == ["b.md"]
+
+
+def test_open_file(client: TestClient, docs: Path, opened: list[Path]) -> None:
+    file = docs / "a.txt"
+    file.write_text("apple", encoding="utf-8")
+    add(client, docs)
+    (hit,) = search(client, "apple")
+    url = f"/api/files/{hit['file_id']}/open"
+    assert client.post(url).status_code == 204
+    assert opened == [file]
+
+    client.post("/api/pause")
+    file.unlink()
+    response = client.post(url)
+    assert response.status_code == 409
+    assert "moved or deleted" in response.json()["detail"]
+    assert client.post("/api/files/999/open").status_code == 404
+    assert opened == [file]
+
+
+def test_theme_is_remembered(client: TestClient) -> None:
+    assert client.get("/api/health").json()["theme"] == "system"
+    assert client.put("/api/theme", json={"theme": "dark"}).status_code == 204
+    assert client.get("/api/health").json()["theme"] == "dark"
+    assert client.put("/api/theme", json={"theme": "pink"}).status_code == 422
+
+
+def test_delete_all_data_keeps_the_users_files(
+    client: TestClient, docs: Path, data_dir: Path
+) -> None:
+    file = docs / "a.txt"
+    file.write_text("zanzibarsecret " * 50, encoding="utf-8")
+    add(client, docs)
+    client.put("/api/theme", json={"theme": "dark"})
+    client.post("/api/pause")
+    before = file.read_bytes(), file.stat().st_mtime_ns
+
+    assert client.delete("/api/data").status_code == 204
+    assert client.get("/api/folders").json() == []
+    assert client.get("/api/health").json()["theme"] == "system"
+    assert client.get("/api/progress").json()["paused"] is False
+    assert search(client, "zanzibarsecret") == []
+    for stored in data_dir.iterdir():
+        content = stored.read_bytes().lower()
+        assert b"zanzibarsecret" not in content
+        assert b"a.txt" not in content
+    assert (file.read_bytes(), file.stat().st_mtime_ns) == before
+
+    add(client, docs)
+    assert search(client, "zanzibarsecret")
+
+
+def test_changes_are_picked_up_without_asking(
+    client: TestClient, docs: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Shorter, to save time. The end-to-end tests use the real waiting time.
+    monkeypatch.setattr(watcher, "QUIET_SECONDS", 0.3)
+    add(client, docs)
+
+    def eventually(text: str, names: list[str]) -> None:
+        deadline = time.monotonic() + 20
+        while (found := [hit["name"] for hit in search(client, text)]) != names:
+            assert time.monotonic() < deadline, f"{text}: {found} instead of {names}"
+            time.sleep(0.1)
+
+    file = docs / "sub" / "a.txt"
+    file.parent.mkdir()
+    file.write_text("apple", encoding="utf-8")
+    eventually("apple", ["a.txt"])
+    file.write_text("banana instead", encoding="utf-8")
+    eventually("banana", ["a.txt"])
+    assert search(client, "apple") == []
+    file = file.rename(docs / "b.txt")
+    eventually("banana", ["b.txt"])
+    file.unlink()
+    eventually("banana", [])

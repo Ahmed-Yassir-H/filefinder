@@ -168,6 +168,15 @@ def test_meaning_of_a_removed_file_is_not_saved(store: Store, folder_id: int) ->
     assert store.find_meaning(np.ones(5, dtype=np.float32), 10, -1) == []
 
 
+def test_invalid_numbers_never_match(store: Store, folder_id: int) -> None:
+    save(store, folder_id, "bad.txt", "motor", learn=False)
+    save(store, folder_id, "good.txt", "car", learn=False)
+    parts = [Part(chunk_id, 0, 3) for chunk_id, _ in store.chunks_without_vectors(0, 10)]
+    store.save_vectors(parts, np.array([[np.nan, np.inf], [1, 0]], dtype=np.float32))
+    matches = store.find_meaning(np.array([1, 0], dtype=np.float32), 10, 0.3)
+    assert [match.score for match in matches] == [1.0]
+
+
 def test_index_from_milestone_2_is_upgraded_without_losing_text(tmp_path: Path) -> None:
     path = tmp_path / "old.db"
     db = sqlite3.connect(path)

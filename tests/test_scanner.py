@@ -5,6 +5,7 @@ import os
 import sys
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from filefinder import scanner
@@ -16,7 +17,7 @@ from filefinder.scanner import (
     scan_folder,
 )
 from filefinder.search import Searcher
-from filefinder.store import Store
+from filefinder.store import Part, Store
 from make_samples import write_samples
 
 
@@ -101,6 +102,53 @@ def test_add_change_rename_and_delete(store: Store, folder: Path, data_dir: Path
     scan(store, data_dir)
     assert names(store, "banana") == []
     assert store.folders()[0].file_count == 0
+
+
+def test_renamed_file_keeps_its_text_without_reading_it_again(
+    store: Store, folder: Path, data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (folder / "old.txt").write_text("apple", encoding="utf-8")
+    (folder / "deleted.txt").write_text("other", encoding="utf-8")
+    scan(store, data_dir)
+    ((chunk_id, _), _) = sorted(store.chunks_without_vectors(0, 10), key=lambda row: row[1])
+    store.save_vectors([Part(chunk_id, 0, 5)], np.ones((1, 4), dtype=np.float32))
+
+    (folder / "sub").mkdir()
+    (folder / "old.txt").rename(folder / "sub" / "fresh.txt")
+    (folder / "deleted.txt").unlink()
+
+    def fail(*_: object) -> None:
+        raise AssertionError("worked out again")
+
+    monkeypatch.setattr(scanner, "read_document", fail)
+    scan(store, data_dir)
+    assert names(store, "apple") == ["fresh.txt"]
+    assert names(store, "fresh") == ["fresh.txt"]
+    assert names(store, "old") == []
+    assert store.count_without_vectors() == 0
+    assert list(store.files(1)) == [str(folder / "sub" / "fresh.txt")]
+
+
+def test_two_identical_files_renamed_together(store: Store, folder: Path, data_dir: Path) -> None:
+    for name in ("one.txt", "two.txt"):
+        (folder / name).write_text("twins", encoding="utf-8")
+    scan(store, data_dir)
+    (folder / "one.txt").rename(folder / "three.txt")
+    (folder / "two.txt").rename(folder / "four.txt")
+    scan(store, data_dir)
+    assert sorted(names(store, "twins")) == ["four.txt", "three.txt"]
+
+
+def test_same_size_but_different_content_is_not_a_rename(
+    store: Store, folder: Path, data_dir: Path
+) -> None:
+    (folder / "a.txt").write_text("apple", encoding="utf-8")
+    scan(store, data_dir)
+    (folder / "a.txt").unlink()
+    (folder / "b.txt").write_text("grape", encoding="utf-8")
+    scan(store, data_dir)
+    assert names(store, "apple") == []
+    assert names(store, "grape") == ["b.txt"]
 
 
 def test_unchanged_files_are_not_read_again(
