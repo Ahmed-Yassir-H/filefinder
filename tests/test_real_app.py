@@ -21,12 +21,15 @@ import pytest
 from make_samples import write_samples
 
 ROOT = Path(__file__).resolve().parents[1]
+# scripts/build_app.py sets this to test the program that people install.
+BUILT = os.environ.get("FILEFINDER_PROGRAM")
+PROGRAM = [BUILT] if BUILT else [sys.executable, "-m", "filefinder"]
 
 
 class RunningApp:
     def __init__(self, data_dir: Path) -> None:
         self.process = subprocess.Popen(
-            [sys.executable, "-m", "filefinder", "--no-window"],
+            [*PROGRAM, "--no-window"],
             cwd=ROOT,
             env={**os.environ, "FILEFINDER_DATA_DIR": str(data_dir), "FILEFINDER_PORT": "0"},
             stdout=subprocess.PIPE,
@@ -127,3 +130,23 @@ def test_no_helper_is_left_behind_after_a_crash(app: RunningApp, docs: Path) -> 
         process.kill()
     _, alive = psutil.wait_procs(family, timeout=15)
     assert alive == []
+
+
+def test_every_feature_is_included(app: RunningApp, docs: Path) -> None:
+    """A part that was left out of the installed program shows up here."""
+    write_samples(docs)
+    app.call("POST", "folders", {"path": str(docs)})
+    app.wait_until_idle()
+
+    def first(text: str, mode: str) -> tuple[object, object]:
+        results = app.call("POST", "search", {"text": text, "mode": mode})
+        assert isinstance(results, dict)
+        return (results["hits"][0]["name"], results["hits"][0]["page"])
+
+    assert first("HL-MOTOR-20391", "keyword") == ("1234.pdf", 2)
+    assert first("is my vehicle protected?", "meaning") == ("1234.pdf", 2)
+    assert first("bayaran elektrik", "keyword") == ("scan0007.docx", None)
+    assert first("rabies vaccine", "keyword") == ("scan_0110.pdf", 2)
+    assert first("cadar katil", "keyword") == ("IMG_2041.jpg", None)
+    with urllib.request.urlopen(app.base, timeout=10) as page:
+        assert b"FileFinder" in page.read()

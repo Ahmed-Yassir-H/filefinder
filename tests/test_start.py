@@ -4,6 +4,7 @@ import socket
 
 import pytest
 
+from filefinder import __main__ as app_start
 from filefinder.__main__ import chosen_port, open_socket
 
 
@@ -34,3 +35,20 @@ def test_busy_port_gives_a_clear_message() -> None:
 def test_early_connections_wait_instead_of_failing() -> None:
     with open_socket(0) as sock, socket.create_connection(sock.getsockname(), timeout=5):
         pass
+
+
+def test_installed_app_explains_problems_in_a_window(monkeypatch: pytest.MonkeyPatch) -> None:
+    shown: list[str] = []
+
+    def fail() -> None:
+        raise RuntimeError("This index was made by a newer version of FileFinder.")
+
+    monkeypatch.setattr(app_start, "run", fail)
+    monkeypatch.setattr(app_start, "show_problem", shown.append)
+    monkeypatch.setattr(app_start, "is_installed_app", lambda: True)
+    app_start.main()
+    assert shown == ["This index was made by a newer version of FileFinder."]
+
+    monkeypatch.setattr(app_start, "is_installed_app", lambda: False)
+    with pytest.raises(RuntimeError):
+        app_start.main()

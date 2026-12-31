@@ -1,12 +1,13 @@
 """Starts FileFinder: a local server plus a desktop window."""
 
 import argparse
+import html
+import multiprocessing
 import os
 import socket
 import sys
 import threading
 import time
-from pathlib import Path
 
 import uvicorn
 
@@ -17,10 +18,10 @@ from filefinder.models import DEFAULT_MODEL, ocr_is_installed
 from filefinder.opener import open_with_default_program
 from filefinder.paths import data_dir
 from filefinder.reader_process import IsolatedReader
+from filefinder.resources import INTERFACE_DIR, is_installed_app
 from filefinder.security import new_token
 
 LOCALHOST = "127.0.0.1"
-INTERFACE_DIR = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 START_TIMEOUT_SECONDS = 15
 
 
@@ -61,7 +62,29 @@ def choose_folder() -> str | None:
     return str(chosen[0]) if chosen else None
 
 
+def show_problem(message: str) -> None:
+    """An installed app has no terminal, so explain the problem in a window."""
+    import webview
+
+    page = f"""<body style="font: 16px system-ui, sans-serif; margin: 2rem">
+        <h1 style="font-size: 1.25rem">FileFinder could not start</h1>
+        <p>{html.escape(message)}</p></body>"""
+    webview.create_window("FileFinder", html=page, width=520, height=260)
+    webview.start()
+
+
 def main() -> None:
+    # Lets the helper process start from the installed program.
+    multiprocessing.freeze_support()
+    try:
+        run()
+    except (RuntimeError, SystemExit, OSError) as error:
+        if not is_installed_app() or not str(error) or isinstance(getattr(error, "code", ""), int):
+            raise
+        show_problem(str(error))
+
+
+def run() -> None:
     parser = argparse.ArgumentParser(prog="filefinder")
     parser.add_argument(
         "--no-window",
@@ -87,7 +110,7 @@ def main() -> None:
         chat_model=Ollama(),
         embedder=LazyEmbedder(DEFAULT_MODEL) if DEFAULT_MODEL.is_installed() else None,
     )
-    server = uvicorn.Server(uvicorn.Config(app, log_level="warning", access_log=False))
+    server = uvicorn.Server(uvicorn.Config(app, log_config=None, access_log=False))
 
     # The part after "#" is never sent over the network or written to logs.
     address = f"http://{host}/#token={token}"

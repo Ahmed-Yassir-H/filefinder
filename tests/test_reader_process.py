@@ -118,3 +118,40 @@ def test_closing_interrupts_reading_and_blames_no_file(
     assert store.folders()[0].file_count == 0
     with pytest.raises(ReadingStopped):
         reader.read(".txt", b"x")
+
+
+def test_helper_that_dies_while_starting_is_noticed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Windows gives no sign of this on the connection itself."""
+    reader = IsolatedReader(reads_scans=False, worker=dangerous_worker, give_up_seconds=30)
+    start_helper = reader._helper
+
+    def die_at_birth() -> Line:
+        line = start_helper()
+        assert reader._process is not None
+        reader._process.kill()
+        return line
+
+    monkeypatch.setattr(reader, "_helper", die_at_birth)
+    start = time.monotonic()
+    with pytest.raises(UnreadableDocument, match="reader stop"):
+        reader.read(".txt", b"normal")
+    assert time.monotonic() - start < 10
+    monkeypatch.undo()
+    assert reader.read(".txt", b"normal").pages[0].text == "fine"
+    reader.stop()
+
+
+def test_closing_while_the_helper_is_starting(monkeypatch: pytest.MonkeyPatch) -> None:
+    reader = IsolatedReader(reads_scans=False, worker=dangerous_worker, give_up_seconds=30)
+    start_helper = reader._helper
+
+    def close_at_birth() -> Line:
+        line = start_helper()
+        reader.stop()
+        return line
+
+    monkeypatch.setattr(reader, "_helper", close_at_birth)
+    start = time.monotonic()
+    with pytest.raises(ReadingStopped):
+        reader.read(".txt", b"normal")
+    assert time.monotonic() - start < 10

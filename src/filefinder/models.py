@@ -7,7 +7,7 @@ so the app itself contains no code that goes online.
 from dataclasses import dataclass
 from pathlib import Path
 
-MODELS_DIR = Path(__file__).resolve().parents[2] / "models"
+from filefinder.resources import MODELS_DIR
 
 
 @dataclass(frozen=True)

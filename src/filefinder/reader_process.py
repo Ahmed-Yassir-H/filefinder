@@ -12,6 +12,7 @@ import json
 import logging
 import multiprocessing
 import threading
+import time
 from collections.abc import Callable
 from typing import Protocol
 
@@ -28,6 +29,7 @@ log = logging.getLogger(__name__)
 
 # The reader has its own time limits. This one is for when those do not work.
 GIVE_UP_SECONDS = MAX_SCAN_SECONDS + 120
+LOOK_AGAIN_SECONDS = 0.5
 
 
 class ReadingStopped(Exception):
@@ -99,7 +101,7 @@ class IsolatedReader:
                 line = self._helper()
                 line.send_bytes(extension.encode())
                 line.send_bytes(data)
-                if not line.poll(self._give_up_seconds):
+                if not self._wait_for_reply(line):
                     self._end_helper()
                     raise UnreadableDocument("broken", "This file took too long to read.")
                 # Plain JSON, because unpacking Python objects sent by a helper that
@@ -122,8 +124,22 @@ class IsolatedReader:
         self._stopped = True
         # Not waiting for the lock: this is how reading in progress is interrupted.
         process = self._process
-        if process is not None:
+        # Without a number it has not started yet, and will not be used once it has.
+        if process is not None and process.pid is not None:
             process.kill()
+
+    def _wait_for_reply(self, line: Line) -> bool:
+        """False if it takes too long. An error if the helper is gone."""
+        deadline = time.monotonic() + self._give_up_seconds
+        while not line.poll(LOOK_AGAIN_SECONDS):
+            # Usually the connection itself reports this. It does not if the helper
+            # ends while it is still starting, so also look at the process.
+            gone = self._process is None or not self._process.is_alive()
+            if self._stopped or (gone and not line.poll(0)):
+                raise EOFError
+            if time.monotonic() > deadline:
+                return False
+        return True
 
     def _helper(self) -> Line:
         if self._stopped:
@@ -142,8 +158,9 @@ class IsolatedReader:
 
     def _end_helper(self) -> None:
         if self._process is not None:
-            self._process.kill()
-            self._process.join(timeout=5)
+            if self._process.pid is not None:
+                self._process.kill()
+                self._process.join(timeout=5)
             self._process = None
         if self._line is not None:
             self._line.close()
