@@ -1,0 +1,30 @@
+#intro {
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+
+aside {
+  box-sizing: border-box;
+  max-width: 56rem;
+  margin: 0 auto;
+  padding: 1rem 1.5rem;
+}
+
+aside p {
+  margin: 0 0 0.5rem;
+}
+
+aside ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+aside button {
+  background: var(--background);
+  white-space: normal;
+  text-align: left;
+}

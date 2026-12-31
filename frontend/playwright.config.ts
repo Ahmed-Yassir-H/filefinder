@@ -11,4 +11,10 @@ export default defineConfig({
   fullyParallel: true,
   workers: 2,
   use: { channel },
+  // Only the demo site needs this. The app tests start the real app instead.
+  webServer: {
+    command: "npx vite preview --config vite.demo.config.ts",
+    url: "http://127.0.0.1:4173/",
+    reuseExistingServer: false,
+  },
 });
