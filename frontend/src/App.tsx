@@ -1,35 +1,39 @@
 import { useEffect, useState } from "react";
-import { getHealth } from "./api";
+import { getHealth, type Health } from "./api";
+import { Folders } from "./Folders";
+import { Search } from "./Search";
 
-type Status =
-  | { state: "checking" }
-  | { state: "ready"; version: string }
-  | { state: "failed" };
+type Status = { state: "checking" } | { state: "ready"; health: Health } | { state: "failed" };
 
 export function App() {
   const [status, setStatus] = useState<Status>({ state: "checking" });
 
   useEffect(() => {
-    const controller = new AbortController();
-    getHealth(controller.signal)
-      .then(({ version }) => setStatus({ state: "ready", version }))
-      .catch(() => {
-        if (!controller.signal.aborted) setStatus({ state: "failed" });
-      });
-    return () => controller.abort();
+    let active = true;
+    getHealth()
+      .then((health) => active && setStatus({ state: "ready", health }))
+      .catch(() => active && setStatus({ state: "failed" }));
+    return () => {
+      active = false;
+    };
   }, []);
 
   return (
     <main>
       <h1>FileFinder</h1>
-      <p>Find your files by what they say, not what they are called.</p>
-      <p role="status" className={`status ${status.state}`}>
-        {status.state === "checking" && "Starting…"}
-        {status.state === "ready" && `Ready. Version ${status.version}`}
-        {status.state === "failed" &&
-          "FileFinder could not connect. Close this window and open the app again."}
-      </p>
-      <p className="note">Search is not built yet. It arrives in the next milestone.</p>
+      {status.state === "checking" && <p role="status">Starting…</p>}
+      {status.state === "failed" && (
+        <p role="alert" className="error">
+          FileFinder could not connect. Close this window and open the app again.
+        </p>
+      )}
+      {status.state === "ready" && (
+        <>
+          <Search />
+          <Folders canBrowse={status.health.can_browse} />
+          <footer>Version {status.health.version}</footer>
+        </>
+      )}
     </main>
   );
 }

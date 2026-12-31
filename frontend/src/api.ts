@@ -1,8 +1,39 @@
 const TOKEN_KEY = "filefinder-token";
 
 export interface Health {
-  status: string;
   version: string;
+  can_browse: boolean;
+}
+
+export interface Folder {
+  id: number;
+  path: string;
+  problem: string;
+  file_count: number;
+}
+
+export interface Progress {
+  scanning: boolean;
+  done: number;
+  total: number;
+}
+
+export interface Problem {
+  path: string;
+  message: string;
+}
+
+export interface Hit {
+  file_id: number;
+  name: string;
+  path: string;
+  page: number | null;
+  snippet: { text: string; match: boolean }[];
+}
+
+export interface SearchResults {
+  hits: Hit[];
+  all_words: boolean;
 }
 
 /** Take the launch token out of the address, so it is no longer visible there. */
@@ -13,11 +44,31 @@ export function rememberToken(): void {
   window.history.replaceState(null, "", window.location.pathname);
 }
 
-export async function getHealth(signal?: AbortSignal): Promise<Health> {
-  const response = await fetch("/api/health", {
-    headers: { "X-FileFinder-Token": sessionStorage.getItem(TOKEN_KEY) ?? "" },
-    signal,
+async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const headers: Record<string, string> = {
+    "X-FileFinder-Token": sessionStorage.getItem(TOKEN_KEY) ?? "",
+  };
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  const response = await fetch(`/api/${path}`, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
   });
-  if (!response.ok) throw new Error(`The server answered with ${response.status}.`);
-  return (await response.json()) as Health;
+  const text = await response.text();
+  const data: unknown = text ? JSON.parse(text) : undefined;
+  if (!response.ok) {
+    const detail = (data as { detail?: unknown } | undefined)?.detail;
+    throw new Error(typeof detail === "string" ? detail : "Something went wrong. Try again.");
+  }
+  return data as T;
 }
+
+export const getHealth = () => call<Health>("GET", "health");
+export const getFolders = () => call<Folder[]>("GET", "folders");
+export const addFolder = (path: string) => call<undefined>("POST", "folders", { path });
+export const pickFolder = () => call<{ path: string | null }>("POST", "folders/pick");
+export const removeFolder = (id: number) => call<undefined>("DELETE", `folders/${id}`);
+export const startScan = () => call<undefined>("POST", "scan");
+export const getProgress = () => call<Progress>("GET", "progress");
+export const getProblems = () => call<Problem[]>("GET", "problems");
+export const search = (text: string) => call<SearchResults>("POST", "search", { text });
