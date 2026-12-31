@@ -10,9 +10,11 @@ from pathlib import Path
 
 import uvicorn
 
+from filefinder.answers import Ollama
 from filefinder.app import create_app
 from filefinder.embedder import LazyEmbedder
-from filefinder.models import DEFAULT_MODEL
+from filefinder.models import DEFAULT_MODEL, OCR_DIR, ocr_is_installed
+from filefinder.ocr import TesseractOcr
 from filefinder.opener import open_with_default_program
 from filefinder.paths import data_dir
 from filefinder.security import new_token
@@ -81,6 +83,8 @@ def main() -> None:
         data_dir=data_dir(),
         pick_folder=None if args.no_window else choose_folder,
         launch=open_with_default_program,
+        ocr=TesseractOcr(OCR_DIR) if ocr_is_installed() else None,
+        chat_model=Ollama(),
         embedder=LazyEmbedder(DEFAULT_MODEL) if DEFAULT_MODEL.is_installed() else None,
     )
     server = uvicorn.Server(uvicorn.Config(app, log_level="warning", access_log=False))

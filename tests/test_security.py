@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from filefinder import __version__
+from filefinder.answers import Ollama
 from filefinder.app import create_app
 from filefinder.security import TOKEN_HEADER, new_token
 
@@ -25,6 +26,8 @@ def make_app(folder: Path) -> FastAPI:
         pick_folder=None,
         embedder=None,
         launch=lambda _: None,
+        ocr=None,
+        chat_model=Ollama(),
     )
 
 

@@ -30,21 +30,24 @@ FILLER = (
 )
 
 
-def build(folder: Path, embedder: OnnxEmbedder, *, long_pages: bool) -> Store:
-    store = Store(folder / "index.db")
-    folder_id = store.add_folder(Path("/practice"))
-    store.use_model(embedder.id)
-    for name, texts in DOCUMENTS.items():
-        pages = [
-            Page(number, f"{FILLER}{text}\n{FILLER[:300]}" if long_pages else text)
-            for number, text in enumerate(texts, start=1)
-        ]
-        record = FileRecord(f"/practice/{name}", 1, 1, name, "ok")
-        store.save_file(folder_id, record, chunk_pages(pages))
+def add_document(store: Store, embedder: OnnxEmbedder, name: str, texts: list[str]) -> None:
+    pages = [Page(number, text) for number, text in enumerate(texts, start=1)]
+    record = FileRecord(f"/practice/{name}", 1, 1, name, "ok")
+    store.save_file(store.folders()[0].id, record, chunk_pages(pages))
     for chunk_id, text in store.chunks_without_vectors(0, 10_000):
         spans = split_parts(text)
         vectors = embedder.embed_passages([text[start:stop] for start, stop in spans])
         store.save_vectors([Part(chunk_id, *span) for span in spans], vectors)
+
+
+def build(folder: Path, embedder: OnnxEmbedder, *, long_pages: bool) -> Store:
+    store = Store(folder / "index.db")
+    store.add_folder(Path("/practice"))
+    store.use_model(embedder.id)
+    for name, texts in DOCUMENTS.items():
+        if long_pages:
+            texts = [f"{FILLER}{text}\n{FILLER[:300]}" for text in texts]
+        add_document(store, embedder, name, texts)
     return store
 
 

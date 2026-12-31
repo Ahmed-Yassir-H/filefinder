@@ -61,6 +61,24 @@ class SearchResults:
     used_meaning: bool
 
 
+@dataclass(frozen=True)
+class Evidence:
+    """A whole passage that an AI answer may use as its source."""
+
+    file_id: int
+    name: str
+    page: int | None
+    text: str
+
+
+@dataclass(frozen=True)
+class _Ranking:
+    matches: list[tuple[Match, bool, bool]]  # match, by words, by meaning
+    terms: list[str]
+    all_words: bool
+    used_meaning: bool
+
+
 class Searcher:
     def __init__(self, store: Store, embedder: Embedder | None) -> None:
         self._store = store
@@ -73,22 +91,10 @@ class Searcher:
         limit: int = 20,
         filters: Filters | None = None,
     ) -> SearchResults:
-        terms = parse_query(query)
-        if not terms:
-            return SearchResults([], all_words=False, used_meaning=False)
-        allowed = self._store.files_matching(filters or Filters())
-        meanings = None if mode is Mode.KEYWORD else self._find_meaning(query, allowed)
-        words: list[Match] = []
-        if mode is not Mode.MEANING:
-            words = self._store.find_words(terms, CANDIDATES, every=True, allowed=allowed)
-        all_words = bool(words)
-        terms = without_common_words(terms)
-        if mode is not Mode.MEANING and not words and self._some_words_are_enough(meanings):
-            words = self._store.find_words(terms, CANDIDATES, every=False, allowed=allowed)
-
+        ranking = self._rank(query, mode, filters or Filters())
         hits: list[Hit] = []
-        for match, by_words, by_meaning in _combine(words, meanings or []):
-            passage = self._store.passage(match, terms)
+        for match, by_words, by_meaning in ranking.matches:
+            passage = self._store.passage(match, ranking.terms)
             if passage is not None:
                 hits.append(
                     Hit(
@@ -104,7 +110,44 @@ class Searcher:
                 )
             if len(hits) == limit:
                 break
-        return SearchResults(hits, all_words, used_meaning=meanings is not None)
+        return SearchResults(hits, ranking.all_words, ranking.used_meaning)
+
+    def evidence(self, query: str, mode: Mode, filters: Filters, limit: int) -> list[Evidence]:
+        """Passages good enough to base an answer on, best first."""
+        ranking = self._rank(query, mode, filters)
+        # Sharing only some words with the question is too weak to prove anything.
+        strong = [
+            match for match, _, by_meaning in ranking.matches if ranking.all_words or by_meaning
+        ]
+        chunks = [(match.file_id, match.chunk_id) for match in strong]
+        if strong:
+            # The answer is often on the page before or after the best passage.
+            best = strong[0]
+            chunks[1:1] = [(best.file_id, near) for near in self._store.neighbours(best.chunk_id)]
+        found = []
+        for file_id, chunk_id in chunks[:limit]:
+            chunk = self._store.whole_chunk(chunk_id)
+            if chunk is not None:
+                found.append(Evidence(file_id, *chunk))
+        return found
+
+    def _rank(self, query: str, mode: Mode, filters: Filters) -> _Ranking:
+        terms = parse_query(query)
+        if not terms:
+            return _Ranking([], [], all_words=False, used_meaning=False)
+        allowed = self._store.files_matching(filters)
+        meanings = None if mode is Mode.KEYWORD else self._find_meaning(query, allowed)
+        words: list[Match] = []
+        if mode is not Mode.MEANING:
+            words = self._store.find_words(terms, CANDIDATES, every=True, allowed=allowed)
+        all_words = bool(words)
+        terms = without_common_words(terms)
+        if mode is not Mode.MEANING and not words and self._some_words_are_enough(meanings):
+            words = self._store.find_words(terms, CANDIDATES, every=False, allowed=allowed)
+
+        return _Ranking(
+            _combine(words, meanings or []), terms, all_words, used_meaning=meanings is not None
+        )
 
     def _find_meaning(self, query: str, allowed: set[int] | None) -> list[Match] | None:
         """None when there is no working model, so only exact words can be used."""

@@ -12,8 +12,18 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from filefinder import __version__
+from filefinder.answers import (
+    MAX_PASSAGES,
+    Answer,
+    Answerer,
+    AnswerFailed,
+    Cancelled,
+    ChatModel,
+    ModelState,
+)
 from filefinder.embedder import Embedder
 from filefinder.indexer import Indexer, Progress
+from filefinder.ocr import Ocr
 from filefinder.opener import CannotOpen, Launcher, open_document
 from filefinder.readers import SUPPORTED_EXTENSIONS
 from filefinder.scanner import FolderRefused, check_new_folder
@@ -52,6 +62,15 @@ class NewFolder(BaseModel):
 
 class PickedFolder(BaseModel):
     path: str | None
+
+
+class AnswerSettings(BaseModel):
+    enabled: bool
+    state: ModelState | None  # not checked while answers are off
+
+
+class AnswerChoice(BaseModel):
+    enabled: bool
 
 
 class FolderInfo(BaseModel):
@@ -99,11 +118,14 @@ def create_app(
     pick_folder: FolderPicker | None,
     embedder: Embedder | None,
     launch: Launcher,
+    ocr: Ocr | None,
+    chat_model: ChatModel,
 ) -> FastAPI:
     """Build the server. `host` is the exact address and port it will use."""
     store = Store(data_dir / "index.db")
-    indexer = Indexer(store, data_dir, embedder)
+    indexer = Indexer(store, data_dir, embedder, ocr)
     searcher = Searcher(store, embedder)
+    answerer = Answerer(chat_model)
     watcher = Watcher(store, data_dir, indexer.request)
 
     @asynccontextmanager
@@ -111,6 +133,7 @@ def create_app(
         watcher.start()
         indexer.start()
         yield
+        answerer.cancel()
         watcher.stop()
         indexer.stop()
 
@@ -195,6 +218,36 @@ def create_app(
     def search(query: Query) -> SearchResults:
         return searcher.search(query.text, query.mode, filters=query.filters())
 
+    def answers_enabled() -> bool:
+        return store.setting("answers", "off") == "on"
+
+    @app.get("/api/answers")
+    def answer_settings() -> AnswerSettings:
+        enabled = answers_enabled()
+        return AnswerSettings(enabled=enabled, state=chat_model.state() if enabled else None)
+
+    @app.put("/api/answers", status_code=204)
+    def set_answers(choice: AnswerChoice) -> None:
+        store.save_setting("answers", "on" if choice.enabled else "off")
+        if not choice.enabled:
+            answerer.cancel()
+
+    @app.post("/api/answer")
+    def answer(query: Query) -> Answer:
+        if not answers_enabled():
+            raise HTTPException(409, "AI answers are turned off.")
+        evidence = searcher.evidence(query.text, query.mode, query.filters(), MAX_PASSAGES)
+        try:
+            return answerer.answer(query.text, evidence)
+        except Cancelled as error:
+            raise HTTPException(409, "The answer was stopped.") from error
+        except AnswerFailed as error:
+            raise HTTPException(503, str(error)) from error
+
+    @app.delete("/api/answer", status_code=204)
+    def cancel_answer() -> None:
+        answerer.cancel()
+
     # The page sends a number, never a path, so it can only name an indexed file.
     @app.post("/api/files/{file_id}/open", status_code=204)
     def open_file(file_id: int) -> None:
@@ -208,6 +261,7 @@ def create_app(
 
     @app.delete("/api/data", status_code=204)
     def delete_all_data() -> None:
+        answerer.cancel()
         store.erase_all()
         watcher.sync()
         indexer.resume()

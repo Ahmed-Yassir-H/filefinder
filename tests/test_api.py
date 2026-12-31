@@ -1,5 +1,6 @@
 """The whole path from adding a folder to finding words, through the server."""
 
+import json
 import os
 import time
 from collections.abc import Iterator
@@ -11,11 +12,36 @@ from fastapi.testclient import TestClient
 
 from conftest import FakeEmbedder
 from filefinder import watcher
+from filefinder.answers import AnswerFailed, Cancellation, Cancelled, ModelState
 from filefinder.app import create_app
 from filefinder.security import TOKEN_HEADER
 from make_samples import write_samples
 
 HOST = "127.0.0.1:8765"
+
+
+class FakeModel:
+    """A pretend AI model that repeats the first passage it is given."""
+
+    def __init__(self) -> None:
+        self.questions: list[str] = []
+        self.failure: Exception | None = None
+
+    def state(self) -> ModelState:
+        return ModelState.NO_MODEL
+
+    def chat(self, instructions: str, question: str, cancellation: Cancellation) -> str:
+        self.questions.append(question)
+        if self.failure:
+            raise self.failure
+        first = question.split("\n")[1]
+        statement = {"passage": 1, "quote": first, "text": f"It says: {first}"}
+        return json.dumps({"found": True, "statements": [statement]})
+
+
+@pytest.fixture
+def model() -> FakeModel:
+    return FakeModel()
 
 
 @pytest.fixture
@@ -24,7 +50,9 @@ def opened() -> list[Path]:
 
 
 @pytest.fixture
-def client(tmp_path: Path, data_dir: Path, opened: list[Path]) -> Iterator[TestClient]:
+def client(
+    tmp_path: Path, data_dir: Path, opened: list[Path], model: FakeModel
+) -> Iterator[TestClient]:
     static = tmp_path / "static"
     static.mkdir()
     app = create_app(
@@ -35,6 +63,8 @@ def client(tmp_path: Path, data_dir: Path, opened: list[Path]) -> Iterator[TestC
         pick_folder=lambda: "/picked",
         embedder=FakeEmbedder(),
         launch=opened.append,
+        ocr=None,
+        chat_model=model,
     )
     with TestClient(app, base_url=f"http://{HOST}", headers={TOKEN_HEADER: "t"}) as test_client:
         yield test_client
@@ -60,8 +90,8 @@ def test_add_search_update_and_remove(client: TestClient, docs: Path) -> None:
     (hit,) = search(client, "certificate")
     assert (hit["name"], hit["page"]) == ("1234.pdf", 2)
     (folder,) = client.get("/api/folders").json()
-    assert folder["file_count"] == 11
-    assert len(client.get("/api/problems").json()) == 4
+    assert folder["file_count"] == 14
+    assert len(client.get("/api/problems").json()) == 7
 
     assert search(client, "vehicle cover")[0]["name"] == "1234.pdf"
     words_only = {"text": "vehicle cover", "mode": "keyword"}
@@ -219,3 +249,47 @@ def test_changes_are_picked_up_without_asking(
     eventually("banana", ["b.txt"])
     file.unlink()
     eventually("banana", [])
+
+
+def test_answers_are_off_until_turned_on(client: TestClient, docs: Path, model: FakeModel) -> None:
+    (docs / "a.txt").write_text("motor insurance", encoding="utf-8")
+    add(client, docs)
+    question = {"text": "vehicle cover"}
+    assert client.get("/api/answers").json() == {"enabled": False, "state": None}
+    assert client.post("/api/answer", json=question).status_code == 409
+    assert model.questions == []
+
+    assert client.put("/api/answers", json={"enabled": True}).status_code == 204
+    assert client.get("/api/answers").json() == {"enabled": True, "state": "no_model"}
+    (statement,) = client.post("/api/answer", json=question).json()["statements"]
+    assert statement["text"] == "It says: motor insurance"
+    assert (statement["name"], statement["page"]) == ("a.txt", None)
+
+    client.delete("/api/data")
+    assert client.get("/api/answers").json()["enabled"] is False
+
+
+def test_no_evidence_means_no_answer(client: TestClient, docs: Path, model: FakeModel) -> None:
+    (docs / "a.txt").write_text("motor insurance", encoding="utf-8")
+    add(client, docs)
+    client.put("/api/answers", json={"enabled": True})
+    for question in (
+        {"text": "birth certificate"},
+        {"text": "motor insurance", "extensions": [".pdf"]},
+        # Only one of these words is in a file, which is too weak to prove anything.
+        {"text": "motor unicorn", "mode": "keyword"},
+    ):
+        assert client.post("/api/answer", json=question).json() == {"statements": []}
+    assert model.questions == []
+
+
+def test_failed_and_stopped_answers_are_explained(
+    client: TestClient, docs: Path, model: FakeModel
+) -> None:
+    (docs / "a.txt").write_text("motor insurance", encoding="utf-8")
+    add(client, docs)
+    client.put("/api/answers", json={"enabled": True})
+    for failure, status in ((AnswerFailed("It broke."), 503), (Cancelled(), 409)):
+        model.failure = failure
+        assert client.post("/api/answer", json={"text": "motor"}).status_code == status
+    assert client.delete("/api/answer").status_code == 204

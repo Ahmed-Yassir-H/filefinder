@@ -16,7 +16,7 @@ from filefinder.embedder import LazyEmbedder, Vectors
 from filefinder.indexer import Indexer, Meaning, Stage
 from filefinder.models import DEFAULT_MODEL
 from filefinder.search import Mode, Searcher, without_common_words
-from filefinder.store import FileRecord, Part, SnippetPart, Store, highlight
+from filefinder.store import FileRecord, Filters, Part, SnippetPart, Store, highlight
 
 
 @pytest.fixture
@@ -132,6 +132,23 @@ def test_highlight_marks_whole_words_only() -> None:
         SnippetPart(" in a cartoon", False),
     ]
     assert highlight("(a+b)", ['"a+b"'])[1] == SnippetPart("a+b", True)
+
+
+def test_evidence_includes_the_pages_around_the_best_one(
+    store: Store, folder_id: int, embedder: FakeEmbedder
+) -> None:
+    save(store, folder_id, "a.pdf", "one", "two", "motor insurance", "four", "five")
+    save(store, folder_id, "b.txt", "a car")
+    save(store, folder_id, "c.txt", "bread")
+    searcher = Searcher(store, embedder)
+
+    def pages(limit: int) -> list[tuple[str, int | None]]:
+        found = searcher.evidence("vehicle cover", Mode.COMBINED, Filters(), limit)
+        return [(item.name, item.page) for item in found]
+
+    # Neighbours never come from another file.
+    assert pages(5) == [("a.pdf", 3), ("a.pdf", 2), ("a.pdf", 4), ("b.txt", 1)]
+    assert pages(2) == [("a.pdf", 3), ("a.pdf", 2)]
 
 
 # Storing meanings

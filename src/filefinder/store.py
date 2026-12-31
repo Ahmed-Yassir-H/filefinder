@@ -511,6 +511,26 @@ class Store:
                 snippet = split_snippet(marked[0])
         return Passage(row[0], row[1], row[2], row[3], row[4], snippet)
 
+    def neighbours(self, chunk_id: int) -> list[int]:
+        """The chunks just before and after this one in the same file."""
+        with self._connect() as db:
+            rows = db.execute(
+                """SELECT id FROM chunks WHERE id IN (?, ?)
+                   AND file_id = (SELECT file_id FROM chunks WHERE id = ?) ORDER BY id""",
+                (chunk_id - 1, chunk_id + 1, chunk_id),
+            )
+            return [row[0] for row in rows]
+
+    def whole_chunk(self, chunk_id: int) -> tuple[str, int | None, str] | None:
+        """File name, page and full text."""
+        with self._connect() as db:
+            row = db.execute(
+                """SELECT files.name, chunks.page, chunks.text
+                   FROM chunks JOIN files ON files.id = chunks.file_id WHERE chunks.id = ?""",
+                (chunk_id,),
+            ).fetchone()
+            return (row[0], row[1], row[2]) if row else None
+
 
 def parse_query(query: str) -> list[str]:
     """Turn what the user typed into safe search terms.
