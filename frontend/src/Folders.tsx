@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
   addFolder,
   getFolders,
@@ -21,11 +21,18 @@ export function Folders({ canBrowse }: { canBrowse: boolean }) {
   const [path, setPath] = useState("");
   const [error, setError] = useState("");
 
+  const latest = useRef(0);
+
   const refresh = useCallback(async () => {
+    const request = ++latest.current;
     // Progress comes first: if it says "finished", the lists below are complete.
     const now = await getProgress();
-    setFolders(await getFolders());
-    setProblems(await getProblems());
+    const newFolders = await getFolders();
+    const newProblems = await getProblems();
+    // An answer from before a newer action or update is out of date.
+    if (request !== latest.current) return;
+    setFolders(newFolders);
+    setProblems(newProblems);
     setProgress(now);
   }, []);
 
@@ -33,19 +40,21 @@ export function Folders({ canBrowse }: { canBrowse: boolean }) {
   const run = useCallback(
     async (action: () => Promise<unknown>) => {
       setError("");
+      latest.current++;
       try {
         await action();
-        await refresh();
       } catch (problem) {
         setError((problem as Error).message);
       }
+      // Also after a failure, because updates already on their way are now ignored.
+      await refresh().catch((problem: Error) => setError(problem.message));
     },
     [refresh],
   );
 
   useEffect(() => {
     // Look now, then keep looking while files are being read.
-    if (progress && !progress.scanning) return;
+    if (progress?.stage === "idle") return;
     // Success must not clear the message, which may be about something the user did.
     const update = () =>
       refresh().catch((problem: Error) => {
@@ -123,15 +132,21 @@ export function Folders({ canBrowse }: { canBrowse: boolean }) {
         <p className="row">
           <button
             type="button"
-            disabled={progress?.scanning}
+            disabled={progress !== null && progress.stage !== "idle"}
             onClick={() => void run(startScan)}
           >
             Check for changes
           </button>
           <span role="status">
-            {progress?.scanning ? `Reading files: ${progress.done} of ${progress.total}` : "Up to date"}
+            {progress && describe(progress)}
           </span>
         </p>
+      )}
+      {progress?.meaning === "not_installed" && (
+        <p>Finding files by meaning is off, because its model is not installed. Exact words work.</p>
+      )}
+      {progress?.meaning === "failed" && (
+        <p className="error">The model for finding files by meaning did not work. Exact words work.</p>
       )}
       {problems.length > 0 && (
         <details>
@@ -151,4 +166,12 @@ export function Folders({ canBrowse }: { canBrowse: boolean }) {
       )}
     </section>
   );
+}
+
+function describe({ stage, done, total }: Progress): string {
+  if (stage === "reading") return `Reading files: ${done} of ${total}`;
+  if (stage === "meanings") {
+    return `Working out meanings: ${done} of ${total} passages. You can already search.`;
+  }
+  return "Up to date";
 }

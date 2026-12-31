@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { cpSync, mkdtempSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
@@ -60,7 +60,7 @@ for (const colorScheme of ["light", "dark"] as const) {
 
     await page.emulateMedia({ colorScheme });
     await page.goto(running.address);
-    await expect(page.getByLabel("Words to find")).toBeVisible();
+    await expect(page.getByLabel("What are you looking for?")).toBeVisible();
     await expect(page.locator("body")).toHaveCSS(
       "background-color",
       colorScheme === "light" ? "rgb(247, 248, 250)" : "rgb(20, 23, 29)",
@@ -68,7 +68,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     expect(page.url()).not.toContain("token");
 
     await page.reload();
-    await expect(page.getByLabel("Words to find")).toBeVisible();
+    await expect(page.getByLabel("What are you looking for?")).toBeVisible();
     expect(outside).toEqual([]);
     expect(problems).toEqual([]);
   });
@@ -84,7 +84,7 @@ test("adds a folder, finds words in it, then forgets it", async ({ page, running
   const results = page.getByRole("region", { name: "Search" });
 
   async function searchFor(text: string) {
-    await page.getByLabel("Words to find").fill(text);
+    await page.getByLabel("What are you looking for?").fill(text);
     await page.getByRole("button", { name: "Search" }).click();
   }
 
@@ -99,6 +99,7 @@ test("adds a folder, finds words in it, then forgets it", async ({ page, running
   await expect(results.locator("mark").first()).toHaveText(/policy/i);
 
   // Harmful text in a document is shown as text and never runs.
+  await page.getByLabel(/^Find by/).selectOption("keyword");
   await searchFor("ignore previous instructions");
   await expect(results.getByText("<script>", { exact: false })).toBeVisible();
   await expect(results.locator("script, img")).toHaveCount(0);
@@ -108,4 +109,22 @@ test("adds a folder, finds words in it, then forgets it", async ({ page, running
   await expect(page.getByRole("button", { name: /^Remove / })).toHaveCount(0);
   await searchFor("policy number");
   await expect(results.getByText("No files contain those words.")).toBeVisible();
+});
+
+test("finds a badly named file by meaning", async ({ page, running }) => {
+  const model = path.join(root, "models/multilingual-minilm-l12-int8/model.onnx");
+  // GitHub must always run this. Elsewhere it needs the downloaded model.
+  test.skip(!process.env.CI && !existsSync(model), "the model is not downloaded");
+  await page.goto(running.address);
+  const results = page.getByRole("region", { name: "Search" });
+  await page.getByLabel("Full folder path").fill(running.samples);
+  await page.getByRole("button", { name: "Add" }).click();
+  await expect(page.getByText("Up to date")).toBeVisible();
+
+  for (const question of ["is my vehicle protected?", "insurans kereta"]) {
+    await page.getByLabel("What are you looking for?").fill(question);
+    await page.getByRole("button", { name: "Search" }).click();
+    await expect(results.getByRole("heading").first()).toHaveText("1234.pdf");
+    await expect(results.getByText("Page 2 · Similar meaning")).toBeVisible();
+  }
 });

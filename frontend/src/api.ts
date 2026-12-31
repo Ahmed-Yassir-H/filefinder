@@ -13,9 +13,10 @@ export interface Folder {
 }
 
 export interface Progress {
-  scanning: boolean;
+  stage: "idle" | "reading" | "meanings";
   done: number;
   total: number;
+  meaning: "ready" | "not_installed" | "failed";
 }
 
 export interface Problem {
@@ -29,12 +30,17 @@ export interface Hit {
   path: string;
   page: number | null;
   snippet: { text: string; match: boolean }[];
+  by_words: boolean;
+  by_meaning: boolean;
 }
 
 export interface SearchResults {
   hits: Hit[];
   all_words: boolean;
+  used_meaning: boolean;
 }
+
+export type Mode = "combined" | "keyword" | "meaning";
 
 /** Take the launch token out of the address, so it is no longer visible there. */
 export function rememberToken(): void {
@@ -71,4 +77,5 @@ export const removeFolder = (id: number) => call<undefined>("DELETE", `folders/$
 export const startScan = () => call<undefined>("POST", "scan");
 export const getProgress = () => call<Progress>("GET", "progress");
 export const getProblems = () => call<Problem[]>("GET", "problems");
-export const search = (text: string) => call<SearchResults>("POST", "search", { text });
+export const search = (text: string, mode: Mode) =>
+  call<SearchResults>("POST", "search", { text, mode });
