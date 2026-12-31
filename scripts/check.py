@@ -26,11 +26,19 @@ def npm(script: str) -> list[str]:
     return [program, "run", script]
 
 
+# These wait for real events, so they run beside the other tests to save time.
+SLOW_TESTS = ("tests/test_watcher.py", "tests/test_api.py")
+
 CHECKS: list[Check] = [
     ("Python lint", python("ruff", "check", "."), ROOT),
     ("Python format", python("ruff", "format", "--check", "."), ROOT),
     ("Python types", python("mypy"), ROOT),
-    ("Python tests", python("pytest", "-q"), ROOT),
+    ("Watching and server tests", python("pytest", "-q", *SLOW_TESTS), ROOT),
+    (
+        "Other Python tests",
+        python("pytest", "-q", *(f"--ignore={path}" for path in SLOW_TESTS)),
+        ROOT,
+    ),
     ("Interface lint", npm("lint"), FRONTEND),
     ("Interface tests", npm("test"), FRONTEND),
 ]
