@@ -10,6 +10,7 @@ import argparse
 import random
 import re
 import statistics
+import sys
 import tempfile
 import textwrap
 import time
@@ -23,6 +24,9 @@ from filefinder.models import DEFAULT_MODEL, ocr_is_installed
 from filefinder.reader_process import IsolatedReader
 from filefinder.search import Hit, Mode, Searcher
 from filefinder.store import Filters, Store
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+
 from final_set import DOCUMENTS, QUESTIONS, Question
 from make_samples import pdf, pdf_of_pictures, picture, picture_file, word
 
