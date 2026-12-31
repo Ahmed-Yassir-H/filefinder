@@ -2,6 +2,8 @@
 
 A private desktop app for Windows and Mac that finds your files by meaning. Ask "is my vehicle protected?" and it finds `1234.pdf`, because of the insurance certificate inside.
 
+**[Try the demo in your browser](https://ahmed-yassir-h.github.io/filefinder/)** (real results, saved from fake files) or **[download it for Windows or Mac](https://github.com/Ahmed-Yassir-H/filefinder/releases/latest)**.
+
 ![FileFinder answering "is my vehicle protected?" with page 2 of 1234.pdf](docs/images/search.png)
 
 ## The problem
