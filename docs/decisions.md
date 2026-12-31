@@ -157,3 +157,19 @@ The index can always be made again from the user's files. If it is damaged, File
 ## 23. The final questions were saved before they were used
 
 Settings tuned on a set of questions fit those questions too well. The final set was written after the settings were frozen, and saved in Git before the first run. Its score was lower than the practice score, which is what an honest test should be able to show.
+
+## 24. Installers
+
+PyInstaller packs Python, the interface and the models, so people need no developer tools. NSIS makes the Windows installer and macOS's own tools make the Mac one. Both build recipes run the real-app tests again on the finished program, to catch parts that were left out.
+
+The Windows installer uses one fixed folder in the user's account. The uninstaller deletes that whole folder, so letting people choose it could put their own files at risk. It keeps the search index unless asked.
+
+**Trade-off:** the apps are not signed, because certificates cost money. Windows and macOS show a warning.
+
+## 25. The demo site plays back real results
+
+The models do not run in a web page. The demo uses the real interface with results saved beforehand by the real app, from invented files. It says so, and it refuses other questions instead of pretending.
+
+## 26. A helper that dies while starting
+
+On Windows, a connection does not report that the helper is gone if it ends before taking over its side. The app then waited for up to 12 minutes. It now also checks twice a second whether the helper process is alive. A test that stopped at the wrong moment by chance revealed this.

@@ -29,6 +29,8 @@ The user's documents, the search index made from them, and the questions they as
 2. **A damaged index no longer stops the app from opening.** FileFinder makes a new one and says so.
 3. **Network use is now checked by asking the operating system**, for the app and its helper, while indexing and searching. Earlier tests watched only Python code.
 
+4. **Found later, in version 1.0.0:** if the helper process ended while it was still starting, the app could wait for up to 12 minutes. It now notices within a second.
+
 ## Dependencies
 
 All 65 Python packages were checked against the OSV database, and the interface packages with `npm audit`. One known problem was found:
