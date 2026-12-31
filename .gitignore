@@ -1,0 +1,43 @@
+# Secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# App data: search index, logs, models
+/data/
+/models/
+*.db
+*.db-*
+*.sqlite*
+*.log
+*.gguf
+*.onnx
+*.traineddata
+
+# Python
+/.python/
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Frontend
+node_modules/
+*.tsbuildinfo
+test-results/
+playwright-report/
+
+# Builds
+dist/
+build/
+
+# System and editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
