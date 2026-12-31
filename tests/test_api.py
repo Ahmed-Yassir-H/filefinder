@@ -14,6 +14,7 @@ from conftest import FakeEmbedder
 from filefinder import watcher
 from filefinder.answers import AnswerFailed, Cancellation, Cancelled, ModelState
 from filefinder.app import create_app
+from filefinder.reader_process import DirectReader
 from filefinder.security import TOKEN_HEADER
 from make_samples import write_samples
 
@@ -63,7 +64,7 @@ def client(
         pick_folder=lambda: "/picked",
         embedder=FakeEmbedder(),
         launch=opened.append,
-        ocr=None,
+        reader=DirectReader(),
         chat_model=model,
     )
     with TestClient(app, base_url=f"http://{HOST}", headers={TOKEN_HEADER: "t"}) as test_client:

@@ -32,6 +32,11 @@ def npm(script: str) -> list[str]:
 
 # These wait for real events, so they run beside the other tests to save time.
 SLOW_TESTS = ("tests/test_watcher.py", "tests/test_api.py")
+READER_TESTS = ("tests/test_reader_process.py", "tests/test_ocr.py")
+
+# Needs the built interface.
+REAL_APP = "tests/test_real_app.py"
+SEPARATE_TESTS = (*SLOW_TESTS, *READER_TESTS, REAL_APP)
 
 CHECKS: list[Check] = [
     ("Package list is current", [program("uv"), "lock", "--check"], ROOT),
@@ -39,9 +44,12 @@ CHECKS: list[Check] = [
     ("Python format", python("ruff", "format", "--check", "."), ROOT),
     ("Python types", python("mypy"), ROOT),
     ("Watching and server tests", python("pytest", "-q", *SLOW_TESTS), ROOT),
+    ("File reader tests", python("pytest", "-q", *READER_TESTS), ROOT),
     (
         "Other Python tests",
-        python("pytest", "-q", *(f"--ignore={path}" for path in SLOW_TESTS)),
+        python(
+            "pytest", "-q", *(f"--ignore={path}" for path in (*SLOW_TESTS, *READER_TESTS, REAL_APP))
+        ),
         ROOT,
     ),
     ("Interface lint", npm("lint"), FRONTEND),
@@ -85,9 +93,10 @@ def main() -> int:
         results = [report(result) for result in pool.map(run, CHECKS)]
         results.append(report(build.result()))
     if results[-1]:
+        results.append(report(run(("Real app tests", python("pytest", "-q", REAL_APP), ROOT))))
         results.append(report(run(("End-to-end tests", npm("e2e"), FRONTEND))))
     else:
-        print("SKIP  End-to-end tests (the build failed)")
+        print("SKIP  Real app and end-to-end tests (the build failed)")
     return 0 if all(results) else 1
 
 

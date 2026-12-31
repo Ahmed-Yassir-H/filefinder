@@ -12,12 +12,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from filefinder.chunking import chunk_pages
-from filefinder.ocr import Ocr
+from filefinder.reader_process import DirectReader, Reader, ReadingStopped
 from filefinder.readers import (
     MAX_FILE_BYTES,
     SUPPORTED_EXTENSIONS,
     UnreadableDocument,
-    read_document,
 )
 from filefinder.store import FileRecord, Folder, Store
 
@@ -131,11 +130,12 @@ def scan_folder(
     folder: Folder,
     data_dir: Path,
     *,
-    ocr: Ocr | None = None,
+    reader: Reader | None = None,
     should_stop: Callable[[], bool] = lambda: False,
     on_progress: Callable[[int, int], None] = lambda done, total: None,
 ) -> None:
     """Bring the index up to date with one folder."""
+    reader = reader or DirectReader()
     root = folder.path
     listing = list_documents(root, data_dir)
     if root in listing.unreadable_folders:
@@ -160,7 +160,7 @@ def scan_folder(
     on_progress(0, total)
     for done, path in enumerate(listing.files, start=1):
         if should_stop() or not _update_file(
-            store, folder, path, known.get(str(path)), renames, ocr
+            store, folder, path, known.get(str(path)), renames, reader
         ):
             return
         on_progress(done, total)
@@ -202,12 +202,12 @@ def _update_file(
     path: Path,
     old: FileRecord | None,
     renames: _Renames,
-    ocr: Ocr | None,
+    reader: Reader,
 ) -> bool:
-    """Index one file if needed. False means the folder has been removed."""
+    """Index one file if needed. False means to stop scanning this folder."""
     size = modified_ns = 0
     digest = ""
-    if old is not None and old.status == "scan" and ocr is not None:
+    if old is not None and old.status == "scan" and reader.reads_scans:
         # It could not be read before, because reading scans was not set up.
         old = None
 
@@ -245,7 +245,9 @@ def _update_file(
         if store.rename_file(previous.path, moved):
             return True
     try:
-        document = read_document(path.suffix.lower(), data, ocr)
+        document = reader.read(path.suffix.lower(), data)
+    except ReadingStopped:
+        return False
     except UnreadableDocument as error:
         return save(error.status, str(error))
     record = FileRecord(str(path), size, modified_ns, digest, document.status, document.message)

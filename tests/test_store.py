@@ -1,5 +1,6 @@
 """Keyword search and the index file."""
 
+import os
 import sqlite3
 from pathlib import Path
 
@@ -7,7 +8,7 @@ import pytest
 
 from filefinder.chunking import Chunk
 from filefinder.search import Searcher, SearchResults
-from filefinder.store import FileRecord, SnippetPart, Store, parse_query
+from filefinder.store import FileRecord, SnippetPart, Store, open_store, parse_query
 
 
 @pytest.fixture
@@ -139,3 +140,42 @@ def test_index_from_a_newer_version_is_refused(store: Store) -> None:
     db.close()
     with pytest.raises(RuntimeError, match="newer version"):
         Store(store.path)
+
+
+@pytest.mark.parametrize("damage", ["not a database", "middle"])
+def test_damaged_index_is_replaced(store: Store, folder_id: int, damage: str) -> None:
+    for number in range(200):
+        save(store, folder_id, f"{number}.txt", "words " * 100)
+    path = store.path
+    content = bytearray(path.read_bytes())
+    if damage == "middle":
+        content[8192:40960] = os.urandom(32768)
+    else:
+        content[:4096] = b"x" * 4096
+    path.write_bytes(content)
+
+    fresh, was_reset = open_store(path)
+    assert was_reset
+    assert fresh.folders() == []
+    new_id = fresh.add_folder(Path("/fake"))
+    save(fresh, new_id, "a.txt", "works again")
+    assert names(fresh, "works") == ["a.txt"]
+
+
+def test_healthy_index_is_kept(store: Store, folder_id: int) -> None:
+    save(store, folder_id, "a.txt", "words")
+    same, was_reset = open_store(store.path)
+    assert not was_reset
+    assert names(same, "words") == ["a.txt"]
+
+
+def test_busy_index_is_never_thrown_away(
+    store: Store, folder_id: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def busy(_: Store) -> None:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(Store, "check", busy)
+    with pytest.raises(sqlite3.OperationalError):
+        open_store(store.path)
+    assert len(store.folders()) == 1

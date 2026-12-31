@@ -3,6 +3,7 @@
 import logging
 from dataclasses import dataclass
 from enum import StrEnum
+from itertools import islice
 
 from filefinder.embedder import Embedder
 from filefinder.store import Filters, Match, SnippetPart, Store, parse_query
@@ -92,24 +93,20 @@ class Searcher:
         filters: Filters | None = None,
     ) -> SearchResults:
         ranking = self._rank(query, mode, filters or Filters())
-        hits: list[Hit] = []
-        for match, by_words, by_meaning in ranking.matches:
-            passage = self._store.passage(match, ranking.terms)
-            if passage is not None:
-                hits.append(
-                    Hit(
-                        passage.file_id,
-                        passage.name,
-                        passage.path,
-                        passage.page,
-                        passage.modified_ns // 1_000_000,
-                        passage.snippet,
-                        by_words,
-                        by_meaning,
-                    )
-                )
-            if len(hits) == limit:
-                break
+        reasons = {match.file_id: (words, meaning) for match, words, meaning in ranking.matches}
+        matches = (match for match, _, _ in ranking.matches)
+        hits = [
+            Hit(
+                passage.file_id,
+                passage.name,
+                passage.path,
+                passage.page,
+                passage.modified_ns // 1_000_000,
+                passage.snippet,
+                *reasons[passage.file_id],
+            )
+            for passage in islice(self._store.passages(matches, ranking.terms), limit)
+        ]
         return SearchResults(hits, ranking.all_words, ranking.used_meaning)
 
     def evidence(self, query: str, mode: Mode, filters: Filters, limit: int) -> list[Evidence]:

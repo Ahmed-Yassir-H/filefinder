@@ -13,7 +13,7 @@ from pathlib import Path
 
 from filefinder.chunking import split_parts
 from filefinder.embedder import Embedder
-from filefinder.ocr import Ocr
+from filefinder.reader_process import DirectReader, Reader
 from filefinder.scanner import scan_folder
 from filefinder.store import Part, Store
 
@@ -49,12 +49,12 @@ class Indexer:
         store: Store,
         data_dir: Path,
         embedder: Embedder | None,
-        ocr: Ocr | None = None,
+        reader: Reader | None = None,
     ) -> None:
         self._store = store
         self._data_dir = data_dir
         self._embedder = embedder
-        self._ocr = ocr
+        self._reader = reader or DirectReader()
         self._queue: queue.Queue[int | None] = queue.Queue()
         self._stop = threading.Event()
         self._running = threading.Event()  # cleared while paused
@@ -70,6 +70,7 @@ class Indexer:
         if self._embedder is not None:
             self._store.use_model(self._embedder.id)
         self._thread.start()
+        threading.Thread(target=self._warm_up, name="warm-up", daemon=True).start()
         for folder in self._store.folders():
             self.request(folder.id)
 
@@ -77,7 +78,18 @@ class Indexer:
         self._stop.set()
         self._running.set()
         self._queue.put(None)
+        self._reader.stop()
         self._thread.join(timeout=10)
+
+    def _warm_up(self) -> None:
+        """Load the model early, so the first search does not have to wait for it."""
+        if self._embedder is not None:
+            try:
+                self._embedder.embed_query("warm up")
+            except Exception:
+                log.warning("The model could not be loaded. Exact words still work.")
+                with self._lock:
+                    self._progress = replace(self._progress, meaning=Meaning.FAILED)
 
     def pause(self) -> None:
         """Finish the current file, then wait. Nothing already indexed is lost."""
@@ -159,7 +171,7 @@ class Indexer:
                 self._store,
                 folder,
                 self._data_dir,
-                ocr=self._ocr,
+                reader=self._reader,
                 should_stop=self._closing,
                 on_progress=lambda done, total: self._set(Stage.READING, done, total),
             )

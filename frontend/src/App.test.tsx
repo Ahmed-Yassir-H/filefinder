@@ -26,7 +26,7 @@ const oneHit = { all_words: true, used_meaning: true, hits: [hit] };
 const done = () => new Response(null, { status: 204 });
 
 const normal: Answers = {
-  "GET health": () => Response.json({ version: "9.9.9", can_browse: false, theme: "system" }),
+  "GET health": () => Response.json({ version: "9.9.9", can_browse: false, theme: "system", index_was_reset: false }),
   "GET folders": () => Response.json([folder]),
   "GET problems": () => Response.json([]),
   "GET progress": () => Response.json(idle),
@@ -113,6 +113,15 @@ test("sends the launch token and removes it from the address", async () => {
   render(<App />);
   await screen.findByText("Version 9.9.9");
   expect(mock.mock.calls[0]?.[1].headers).toMatchObject({ "X-FileFinder-Token": "abc-123" });
+});
+
+test("says when a damaged index had to be made again", async () => {
+  serve({
+    "GET health": () =>
+      Response.json({ version: "1", can_browse: false, theme: "system", index_was_reset: true }),
+  });
+  render(<App />);
+  expect((await screen.findByRole("alert")).textContent).toContain("add your folders again");
 });
 
 test("a new user is shown where to start", async () => {

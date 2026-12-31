@@ -124,6 +124,12 @@ function Main({ health, theme, setTheme }: MainProps) {
             FileFinder stopped answering. Close this window and open the app again.
           </p>
         )}
+        {health.index_was_reset && (
+          <p role="alert" className="error">
+            The search index was damaged, so FileFinder made a new, empty one. Your own files are fine.
+            Please add your folders again.
+          </p>
+        )}
         {/* Both stay on the page, so results are still there after a visit to settings. */}
         <div hidden={view !== "search"}>
           <Search

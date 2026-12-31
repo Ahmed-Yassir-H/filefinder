@@ -23,13 +23,13 @@ from filefinder.answers import (
 )
 from filefinder.embedder import Embedder
 from filefinder.indexer import Indexer, Progress
-from filefinder.ocr import Ocr
 from filefinder.opener import CannotOpen, Launcher, open_document
+from filefinder.reader_process import Reader
 from filefinder.readers import SUPPORTED_EXTENSIONS
 from filefinder.scanner import FolderRefused, check_new_folder
 from filefinder.search import Mode, Searcher, SearchResults
 from filefinder.security import LocalOnlyMiddleware
-from filefinder.store import Filters, Store
+from filefinder.store import Filters, open_store
 from filefinder.watcher import Watcher
 
 FolderPicker = Callable[[], str | None]
@@ -54,6 +54,7 @@ class Health(BaseModel):
     version: str
     can_browse: bool
     theme: Theme
+    index_was_reset: bool
 
 
 class NewFolder(BaseModel):
@@ -118,12 +119,12 @@ def create_app(
     pick_folder: FolderPicker | None,
     embedder: Embedder | None,
     launch: Launcher,
-    ocr: Ocr | None,
+    reader: Reader,
     chat_model: ChatModel,
 ) -> FastAPI:
     """Build the server. `host` is the exact address and port it will use."""
-    store = Store(data_dir / "index.db")
-    indexer = Indexer(store, data_dir, embedder, ocr)
+    store, index_was_reset = open_store(data_dir / "index.db")
+    indexer = Indexer(store, data_dir, embedder, reader)
     searcher = Searcher(store, embedder)
     answerer = Answerer(chat_model)
     watcher = Watcher(store, data_dir, indexer.request)
@@ -156,6 +157,7 @@ def create_app(
             version=__version__,
             can_browse=pick_folder is not None,
             theme=Theme(store.setting("theme", Theme.SYSTEM)),
+            index_was_reset=index_was_reset,
         )
 
     @app.put("/api/theme", status_code=204)

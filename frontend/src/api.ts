@@ -7,6 +7,8 @@ export interface Health {
   version: string;
   can_browse: boolean;
   theme: Theme;
+  /** The saved index was damaged, so an empty one was made. */
+  index_was_reset: boolean;
 }
 
 export interface Folder {

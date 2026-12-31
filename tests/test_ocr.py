@@ -13,6 +13,7 @@ from filefinder import ocr as ocr_module
 from filefinder import readers
 from filefinder.models import OCR_DIR, ocr_is_installed
 from filefinder.ocr import TesseractOcr, prepare
+from filefinder.reader_process import DirectReader
 from filefinder.readers import Page, UnreadableDocument, read_document
 from filefinder.scanner import scan_folder
 from filefinder.search import Searcher
@@ -135,11 +136,11 @@ def test_scans_are_read_once_the_language_files_arrive(
     scan_folder(store, folder, data_dir)
     assert store.problems()[0].status == "scan"
 
-    scan_folder(store, folder, data_dir, ocr=FakeOcr("Hello"))
+    scan_folder(store, folder, data_dir, reader=DirectReader(FakeOcr("Hello")))
     assert store.problems() == []
     assert names(store, "hello") == ["a.png"]
     # Already read, so the engine is not used again. It has no more texts to give.
-    scan_folder(store, folder, data_dir, ocr=FakeOcr())
+    scan_folder(store, folder, data_dir, reader=DirectReader(FakeOcr()))
 
 
 # The real engine. GitHub always runs these. Elsewhere they need scripts/get_model.py.
@@ -161,7 +162,7 @@ def test_real_ocr_finds_english_and_malay_scans(
 ) -> None:
     write_samples(docs)
     store.add_folder(docs)
-    scan_folder(store, store.folders()[0], data_dir, ocr=real)
+    scan_folder(store, store.folders()[0], data_dir, reader=DirectReader(real))
     assert names(store, "cadar katil bantal") == ["IMG_2041.jpg"]
     assert names(store, "PX-7731") == ["Screenshot 12.png"]
     (hit,) = Searcher(store, None).search("rabies vaccine").hits

@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 from filefinder import scanner
+from filefinder.reader_process import DirectReader
 from filefinder.scanner import (
     FolderRefused,
     check_new_folder,
@@ -124,7 +125,7 @@ def test_renamed_file_keeps_its_text_without_reading_it_again(
     def fail(*_: object) -> None:
         raise AssertionError("worked out again")
 
-    monkeypatch.setattr(scanner, "read_document", fail)
+    monkeypatch.setattr(DirectReader, "read", fail)
     scan(store, data_dir)
     assert names(store, "apple") == ["fresh.txt"]
     assert names(store, "fresh") == ["fresh.txt"]

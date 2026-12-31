@@ -174,6 +174,25 @@ class _VectorCopy:
     vectors: Vectors
 
 
+def open_store(path: Path) -> tuple["Store", bool]:
+    """Open the index. If the file is damaged, start again with an empty one.
+
+    Nothing of the user's is lost: the index can be made again from their files.
+    The second value says whether that happened.
+    """
+    try:
+        store = Store(path)
+        store.check()
+        return store, False
+    except sqlite3.DatabaseError as error:
+        # Only this exact kind means damage. Others, such as "locked", are temporary.
+        if type(error) is not sqlite3.DatabaseError:
+            raise
+    for name in (path.name, f"{path.name}-wal", f"{path.name}-shm"):
+        path.with_name(name).unlink(missing_ok=True)
+    return Store(path), True
+
+
 class Store:
     def __init__(self, path: Path) -> None:
         self.path = path
@@ -203,6 +222,13 @@ class Store:
                 yield db
         finally:
             db.close()
+
+    def check(self) -> None:
+        """Raise an error if the file is damaged."""
+        with self._connect() as db:
+            result = db.execute("PRAGMA quick_check(1)").fetchone()[0]
+        if result != "ok":
+            raise sqlite3.DatabaseError("The index is damaged.")
 
     # Folders
 
@@ -478,38 +504,13 @@ class Store:
             best.setdefault(file_id, Match(file_id, chunk_id, score, (start, stop)))
         return list(best.values())
 
-    def passage(self, match: Match, terms: Sequence[str]) -> Passage | None:
-        """What to show for a result. None if the file has just been removed."""
+    def passages(self, matches: Iterable[Match], terms: Sequence[str]) -> Iterator[Passage]:
+        """What to show for each result, leaving out files that were just removed."""
         with self._connect() as db:
-            row = db.execute(
-                """SELECT files.id, files.name, files.path, chunks.page, files.modified_ns,
-                          chunks.text
-                   FROM chunks JOIN files ON files.id = chunks.file_id WHERE chunks.id = ?""",
-                (match.chunk_id,),
-            ).fetchone()
-            if row is None:
-                return None
-            if match.part is not None:
-                start, stop = match.part
-                text = ("…" if start else "") + row[5][start:stop]
-                text += "…" if stop < len(row[5]) else ""
-                snippet = highlight(text, terms)
-            else:
-                marked = db.execute(
-                    """SELECT snippet(chunks_fts, 0, ?, ?, '…', ?)
-                       FROM chunks_fts WHERE chunks_fts MATCH ? AND rowid = ?""",
-                    (
-                        _MATCH_START,
-                        _MATCH_END,
-                        SNIPPET_WORDS,
-                        _expression(terms, every=False),
-                        match.chunk_id,
-                    ),
-                ).fetchone()
-                if marked is None:
-                    return None
-                snippet = split_snippet(marked[0])
-        return Passage(row[0], row[1], row[2], row[3], row[4], snippet)
+            for match in matches:
+                passage = _passage(db, match, terms)
+                if passage is not None:
+                    yield passage
 
     def neighbours(self, chunk_id: int) -> list[int]:
         """The chunks just before and after this one in the same file."""
@@ -570,3 +571,36 @@ def split_snippet(snippet: str) -> list[SnippetPart]:
         if section:
             parts.append(SnippetPart(section, match=index % 2 == 1))
     return parts
+
+
+def _passage(db: sqlite3.Connection, match: Match, terms: Sequence[str]) -> Passage | None:
+    """None if the file has just been removed."""
+    row = db.execute(
+        """SELECT files.id, files.name, files.path, chunks.page, files.modified_ns,
+                  chunks.text
+           FROM chunks JOIN files ON files.id = chunks.file_id WHERE chunks.id = ?""",
+        (match.chunk_id,),
+    ).fetchone()
+    if row is None:
+        return None
+    if match.part is not None:
+        start, stop = match.part
+        text = ("…" if start else "") + row[5][start:stop]
+        text += "…" if stop < len(row[5]) else ""
+        snippet = highlight(text, terms)
+    else:
+        marked = db.execute(
+            """SELECT snippet(chunks_fts, 0, ?, ?, '…', ?)
+               FROM chunks_fts WHERE chunks_fts MATCH ? AND rowid = ?""",
+            (
+                _MATCH_START,
+                _MATCH_END,
+                SNIPPET_WORDS,
+                _expression(terms, every=False),
+                match.chunk_id,
+            ),
+        ).fetchone()
+        if marked is None:
+            return None
+        snippet = split_snippet(marked[0])
+    return Passage(row[0], row[1], row[2], row[3], row[4], snippet)

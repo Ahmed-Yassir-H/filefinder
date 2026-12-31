@@ -13,10 +13,10 @@ import uvicorn
 from filefinder.answers import Ollama
 from filefinder.app import create_app
 from filefinder.embedder import LazyEmbedder
-from filefinder.models import DEFAULT_MODEL, OCR_DIR, ocr_is_installed
-from filefinder.ocr import TesseractOcr
+from filefinder.models import DEFAULT_MODEL, ocr_is_installed
 from filefinder.opener import open_with_default_program
 from filefinder.paths import data_dir
+from filefinder.reader_process import IsolatedReader
 from filefinder.security import new_token
 
 LOCALHOST = "127.0.0.1"
@@ -83,7 +83,7 @@ def main() -> None:
         data_dir=data_dir(),
         pick_folder=None if args.no_window else choose_folder,
         launch=open_with_default_program,
-        ocr=TesseractOcr(OCR_DIR) if ocr_is_installed() else None,
+        reader=IsolatedReader(reads_scans=ocr_is_installed()),
         chat_model=Ollama(),
         embedder=LazyEmbedder(DEFAULT_MODEL) if DEFAULT_MODEL.is_installed() else None,
     )

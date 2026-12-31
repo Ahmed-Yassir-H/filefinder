@@ -11,6 +11,7 @@ from starlette.websockets import WebSocketDisconnect
 from filefinder import __version__
 from filefinder.answers import Ollama
 from filefinder.app import create_app
+from filefinder.reader_process import DirectReader
 from filefinder.security import TOKEN_HEADER, new_token
 
 HOST = "127.0.0.1:8765"
@@ -26,7 +27,7 @@ def make_app(folder: Path) -> FastAPI:
         pick_folder=None,
         embedder=None,
         launch=lambda _: None,
-        ocr=None,
+        reader=DirectReader(),
         chat_model=Ollama(),
     )
 
@@ -47,6 +48,7 @@ def test_correct_token_is_accepted(client: TestClient) -> None:
         "version": __version__,
         "can_browse": False,
         "theme": "system",
+        "index_was_reset": False,
     }
 
 
