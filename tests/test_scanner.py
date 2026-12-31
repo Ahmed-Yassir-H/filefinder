@@ -15,6 +15,7 @@ from filefinder.scanner import (
     read_inside,
     scan_folder,
 )
+from filefinder.search import Searcher
 from filefinder.store import Store
 from make_samples import write_samples
 
@@ -25,7 +26,7 @@ def scan(store: Store, data_dir: Path) -> None:
 
 
 def names(store: Store, query: str) -> list[str]:
-    return [hit.name for hit in store.search(query).hits]
+    return [hit.name for hit in Searcher(store, None).search(query).hits]
 
 
 def link_folder(link: Path, target: Path) -> None:
@@ -62,7 +63,7 @@ def test_samples_are_searchable_and_never_changed(
     before = fingerprint()
     scan(store, data_dir)
 
-    (hit,) = store.search("HL-MOTOR-20391").hits
+    (hit,) = Searcher(store, None).search("HL-MOTOR-20391").hits
     assert (hit.name, hit.page) == ("1234.pdf", 2)
     assert names(store, "bayaran elektrik") == ["scan0007.docx"]
     assert names(store, "deposit") == ["untitled (3).docx"]

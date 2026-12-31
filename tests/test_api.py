@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from conftest import FakeEmbedder
 from filefinder.app import create_app
 from filefinder.security import TOKEN_HEADER
 from make_samples import write_samples
@@ -19,7 +20,12 @@ def client(tmp_path: Path, data_dir: Path) -> Iterator[TestClient]:
     static = tmp_path / "static"
     static.mkdir()
     app = create_app(
-        token="t", host=HOST, static_dir=static, data_dir=data_dir, pick_folder=lambda: "/picked"
+        token="t",
+        host=HOST,
+        static_dir=static,
+        data_dir=data_dir,
+        pick_folder=lambda: "/picked",
+        embedder=FakeEmbedder(),
     )
     with TestClient(app, base_url=f"http://{HOST}", headers={TOKEN_HEADER: "t"}) as test_client:
         yield test_client
@@ -27,7 +33,7 @@ def client(tmp_path: Path, data_dir: Path) -> Iterator[TestClient]:
 
 def wait_until_idle(client: TestClient) -> None:
     deadline = time.monotonic() + 30
-    while client.get("/api/progress").json()["scanning"]:
+    while client.get("/api/progress").json()["stage"] != "idle":
         assert time.monotonic() < deadline, "indexing took too long"
         time.sleep(0.02)
 
@@ -47,6 +53,10 @@ def test_add_search_update_and_remove(client: TestClient, docs: Path) -> None:
     (folder,) = client.get("/api/folders").json()
     assert folder["file_count"] == 11
     assert len(client.get("/api/problems").json()) == 4
+
+    assert search(client, "vehicle cover")[0]["name"] == "1234.pdf"
+    words_only = {"text": "vehicle cover", "mode": "keyword"}
+    assert client.post("/api/search", json=words_only).json()["hits"] == []
 
     (docs / "new.txt").write_text("brandnew", encoding="utf-8")
     assert client.post("/api/scan").status_code == 202

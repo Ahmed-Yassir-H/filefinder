@@ -10,10 +10,12 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from filefinder import __version__
+from filefinder.embedder import Embedder
 from filefinder.indexer import Indexer, Progress
 from filefinder.scanner import FolderRefused, check_new_folder
+from filefinder.search import Mode, Searcher, SearchResults
 from filefinder.security import LocalOnlyMiddleware
-from filefinder.store import SearchResults, Store
+from filefinder.store import Store
 
 FolderPicker = Callable[[], str | None]
 
@@ -46,14 +48,22 @@ class FileProblem(BaseModel):
 
 class Query(BaseModel):
     text: Annotated[str, Field(max_length=500)]
+    mode: Mode = Mode.COMBINED
 
 
 def create_app(
-    *, token: str, host: str, static_dir: Path, data_dir: Path, pick_folder: FolderPicker | None
+    *,
+    token: str,
+    host: str,
+    static_dir: Path,
+    data_dir: Path,
+    pick_folder: FolderPicker | None,
+    embedder: Embedder | None,
 ) -> FastAPI:
     """Build the server. `host` is the exact address and port it will use."""
     store = Store(data_dir / "index.db")
-    indexer = Indexer(store, data_dir)
+    indexer = Indexer(store, data_dir, embedder)
+    searcher = Searcher(store, embedder)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -119,7 +129,7 @@ def create_app(
     # POST, so that questions never end up in addresses, history or logs.
     @app.post("/api/search")
     def search(query: Query) -> SearchResults:
-        return store.search(query.text)
+        return searcher.search(query.text, query.mode)
 
     app.mount("/", StaticFiles(directory=static_dir, html=True), name="interface")
     return app

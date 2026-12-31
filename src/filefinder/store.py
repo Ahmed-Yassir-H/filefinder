@@ -1,16 +1,19 @@
-"""The search index: one SQLite file holding folders, files and text chunks."""
+"""The search index: one SQLite file holding folders, files, text and meanings."""
 
 import re
 import sqlite3
+import threading
 import unicodedata
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from filefinder.chunking import Chunk
+import numpy as np
 
-SCHEMA_VERSION = 1
+from filefinder.chunking import Chunk
+from filefinder.embedder import Vectors
+
 MAX_QUERY_WORDS = 32
 SNIPPET_WORDS = 40
 
@@ -19,7 +22,9 @@ SNIPPET_WORDS = 40
 _MATCH_START = "\x02"
 _MATCH_END = "\x03"
 
-_SCHEMA = """
+# Each step upgrades an index by one version. Never edit a step after release.
+_UPGRADES = (
+    """
 CREATE TABLE folders (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     path TEXT NOT NULL UNIQUE,
@@ -57,7 +62,32 @@ CREATE TRIGGER chunks_removed AFTER DELETE ON chunks BEGIN
     VALUES ('delete', old.id, old.text, old.name);
 END;
 INSERT INTO chunks_fts(chunks_fts, rank) VALUES ('secure-delete', 1);
-"""
+""",
+    # Version 2 adds meanings. "state" remembers which model made them, and a
+    # counter that changes with them, so a copy in memory knows when it is old.
+    """
+CREATE TABLE vectors (
+    chunk_id INTEGER NOT NULL REFERENCES chunks(id) ON DELETE CASCADE,
+    start INTEGER NOT NULL,
+    stop INTEGER NOT NULL,
+    vector BLOB NOT NULL,
+    PRIMARY KEY (chunk_id, start)
+);
+CREATE TABLE state (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    model TEXT NOT NULL,
+    vectors_changed INTEGER NOT NULL
+);
+INSERT INTO state VALUES (1, '', 0);
+CREATE TRIGGER vectors_added AFTER INSERT ON vectors BEGIN
+    UPDATE state SET vectors_changed = vectors_changed + 1;
+END;
+CREATE TRIGGER vectors_removed AFTER DELETE ON vectors BEGIN
+    UPDATE state SET vectors_changed = vectors_changed + 1;
+END;
+""",
+)
+SCHEMA_VERSION = len(_UPGRADES)
 
 
 @dataclass(frozen=True)
@@ -87,7 +117,17 @@ class SnippetPart:
 
 
 @dataclass(frozen=True)
-class Hit:
+class Match:
+    """The best passage of one file, for one way of searching."""
+
+    file_id: int
+    chunk_id: int
+    score: float  # higher is better
+    part: tuple[int, int] | None = None  # the closest part, for meaning matches
+
+
+@dataclass(frozen=True)
+class Passage:
     file_id: int
     name: str
     path: str
@@ -96,25 +136,36 @@ class Hit:
 
 
 @dataclass(frozen=True)
-class SearchResults:
-    hits: list[Hit]
-    all_words: bool  # False when no passage had every word, so any word counted
+class Part:
+    """A piece of a chunk with its own meaning vector."""
+
+    chunk_id: int
+    start: int
+    stop: int
+
+
+@dataclass(frozen=True)
+class _VectorCopy:
+    changed: int
+    parts: list[tuple[int, int, int, int]]  # file, chunk, start, stop
+    vectors: Vectors
 
 
 class Store:
     def __init__(self, path: Path) -> None:
         self.path = path
+        self._copy: _VectorCopy | None = None
+        self._copy_lock = threading.Lock()
         # Only this user should be able to open the folder on Mac and Linux.
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         with self._connect() as db:
             version = db.execute("PRAGMA user_version").fetchone()[0]
+            if version > SCHEMA_VERSION:
+                raise RuntimeError("This index was made by a newer version of FileFinder.")
             if version == 0:
                 db.execute("PRAGMA journal_mode = WAL")
-                db.executescript(
-                    f"BEGIN; {_SCHEMA} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
-                )
-            elif version != SCHEMA_VERSION:
-                raise RuntimeError("This index was made by a different version of FileFinder.")
+            for number, step in enumerate(_UPGRADES[version:], start=version + 1):
+                db.executescript(f"BEGIN; {step} PRAGMA user_version = {number}; COMMIT;")
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -155,6 +206,8 @@ class Store:
         with self._connect() as db:
             # Empty the side file too, so removed text does not linger there.
             db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+        with self._copy_lock:
+            self._copy = None
         return removed > 0
 
     def set_folder_problem(self, folder_id: int, problem: str) -> None:
@@ -221,18 +274,129 @@ class Store:
             )
             return [FileRecord(*row) for row in rows]
 
+    # Meanings
+
+    def use_model(self, model_id: str) -> None:
+        """Numbers from different models cannot be mixed, so start again if it changed."""
+        with self._connect() as db:
+            if db.execute("SELECT model FROM state").fetchone()[0] != model_id:
+                db.execute("DELETE FROM vectors")
+                db.execute("UPDATE state SET model = ?", (model_id,))
+
+    def count_without_vectors(self) -> int:
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT count(*) FROM chunks WHERE id NOT IN (SELECT chunk_id FROM vectors)"
+            ).fetchone()
+            return int(row[0])
+
+    def chunks_without_vectors(self, after_id: int, limit: int) -> list[tuple[int, str]]:
+        with self._connect() as db:
+            return db.execute(
+                """SELECT id, text FROM chunks
+                   WHERE id > ? AND NOT EXISTS (SELECT 1 FROM vectors WHERE chunk_id = chunks.id)
+                   ORDER BY id LIMIT ?""",
+                (after_id, limit),
+            ).fetchall()
+
+    def save_vectors(self, parts: Sequence[Part], vectors: Vectors) -> None:
+        with self._connect() as db:
+            # A file can be removed while its meaning is being worked out.
+            db.executemany(
+                "INSERT OR REPLACE INTO vectors SELECT id, ?, ?, ? FROM chunks WHERE id = ?",
+                (
+                    (part.start, part.stop, vector.astype("<f4").tobytes(), part.chunk_id)
+                    for part, vector in zip(parts, vectors, strict=True)
+                ),
+            )
+
+    def _vector_copy(self) -> _VectorCopy:
+        """All vectors, kept in memory because reading them for each search is slow."""
+        with self._copy_lock, self._connect() as db:
+            db.execute("BEGIN")
+            changed = db.execute("SELECT vectors_changed FROM state").fetchone()[0]
+            if self._copy is None or self._copy.changed != changed:
+                rows = db.execute(
+                    """SELECT chunks.file_id, chunk_id, start, stop, vector
+                       FROM vectors JOIN chunks ON chunks.id = chunk_id
+                       ORDER BY chunk_id, start"""
+                ).fetchall()
+                numbers = np.frombuffer(b"".join(row[4] for row in rows), dtype=np.float32)
+                self._copy = _VectorCopy(
+                    changed,
+                    [row[:4] for row in rows],
+                    numbers.reshape(len(rows), -1) if rows else numbers,
+                )
+            return self._copy
+
     # Search
 
-    def search(self, query: str, limit: int = 20) -> SearchResults:
-        """Exact keyword search. Each file appears once, with its best passage."""
-        terms = parse_query(query)
+    def find_words(self, terms: Sequence[str], limit: int, *, every: bool) -> list[Match]:
+        """Best passage per file. Text counts twice as much as the file name."""
         if not terms:
-            return SearchResults([], True)
+            return []
+        best: dict[int, Match] = {}
         with self._connect() as db:
-            hits = _find(db, " AND ".join(terms), limit)
-            if hits or len(terms) == 1:
-                return SearchResults(hits, True)
-            return SearchResults(_find(db, " OR ".join(terms), limit), False)
+            ranked = db.execute(
+                """SELECT chunks.file_id, chunks.id, -bm25(chunks_fts, 1.0, 0.5) AS score
+                   FROM chunks_fts JOIN chunks ON chunks.id = chunks_fts.rowid
+                   WHERE chunks_fts MATCH ?
+                   ORDER BY score DESC, chunks.id""",
+                (_expression(terms, every=every),),
+            )
+            for row in ranked:
+                best.setdefault(row[0], Match(*row))
+                if len(best) == limit:
+                    break
+            ranked.close()
+        return list(best.values())
+
+    def find_meaning(self, query: Vectors, limit: int, min_score: float) -> list[Match]:
+        """Best passage per file, by how close its meaning is to the question."""
+        copy = self._vector_copy()
+        if not copy.parts:
+            return []
+        scores = copy.vectors @ query
+        best: dict[int, Match] = {}
+        for index in np.argsort(-scores, kind="stable"):
+            score = float(scores[index])
+            if score < min_score or len(best) == limit:
+                break
+            file_id, chunk_id, start, stop = copy.parts[index]
+            best.setdefault(file_id, Match(file_id, chunk_id, score, (start, stop)))
+        return list(best.values())
+
+    def passage(self, match: Match, terms: Sequence[str]) -> Passage | None:
+        """What to show for a result. None if the file has just been removed."""
+        with self._connect() as db:
+            row = db.execute(
+                """SELECT files.id, files.name, files.path, chunks.page, chunks.text
+                   FROM chunks JOIN files ON files.id = chunks.file_id WHERE chunks.id = ?""",
+                (match.chunk_id,),
+            ).fetchone()
+            if row is None:
+                return None
+            if match.part is not None:
+                start, stop = match.part
+                text = ("…" if start else "") + row[4][start:stop]
+                text += "…" if stop < len(row[4]) else ""
+                snippet = highlight(text, terms)
+            else:
+                marked = db.execute(
+                    """SELECT snippet(chunks_fts, 0, ?, ?, '…', ?)
+                       FROM chunks_fts WHERE chunks_fts MATCH ? AND rowid = ?""",
+                    (
+                        _MATCH_START,
+                        _MATCH_END,
+                        SNIPPET_WORDS,
+                        _expression(terms, every=False),
+                        match.chunk_id,
+                    ),
+                ).fetchone()
+                if marked is None:
+                    return None
+                snippet = split_snippet(marked[0])
+        return Passage(row[0], row[1], row[2], row[3], snippet)
 
 
 def parse_query(query: str) -> list[str]:
@@ -250,35 +414,21 @@ def parse_query(query: str) -> list[str]:
     return list(dict.fromkeys(terms))[:MAX_QUERY_WORDS]
 
 
-def _find(db: sqlite3.Connection, expression: str, limit: int) -> list[Hit]:
-    # Best passage per file. Text counts twice as much as the file name.
-    best: dict[int, int] = {}
-    ranked = db.execute(
-        """SELECT chunks.file_id, chunks.id
-           FROM chunks_fts JOIN chunks ON chunks.id = chunks_fts.rowid
-           WHERE chunks_fts MATCH ?
-           ORDER BY bm25(chunks_fts, 1.0, 0.5), chunks.id""",
-        (expression,),
-    )
-    for file_id, chunk_id in ranked:
-        best.setdefault(file_id, chunk_id)
-        if len(best) == limit:
-            break
-    ranked.close()
+def _expression(terms: Sequence[str], *, every: bool) -> str:
+    return (" AND " if every else " OR ").join(terms)
 
-    hits: list[Hit] = []
-    for file_id, chunk_id in best.items():
-        name, path, page, snippet = db.execute(
-            """SELECT files.name, files.path, chunks.page,
-                      snippet(chunks_fts, 0, ?, ?, '…', ?)
-               FROM chunks_fts
-               JOIN chunks ON chunks.id = chunks_fts.rowid
-               JOIN files ON files.id = chunks.file_id
-               WHERE chunks_fts MATCH ? AND chunks_fts.rowid = ?""",
-            (_MATCH_START, _MATCH_END, SNIPPET_WORDS, expression, chunk_id),
-        ).fetchone()
-        hits.append(Hit(file_id, name, path, page, split_snippet(snippet)))
-    return hits
+
+def highlight(text: str, terms: Sequence[str]) -> list[SnippetPart]:
+    """Mark search words that also appear in a passage found by meaning."""
+    words = "|".join(re.escape(term.strip('"')) for term in terms)
+    if not words:
+        return [SnippetPart(text, False)]
+    sections = re.split(rf"(?<!\w)({words})(?!\w)", text, flags=re.IGNORECASE)
+    return [
+        SnippetPart(section, match=index % 2 == 1)
+        for index, section in enumerate(sections)
+        if section
+    ]
 
 
 def split_snippet(snippet: str) -> list[SnippetPart]:

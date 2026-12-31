@@ -18,7 +18,12 @@ TOKEN = "test-token"
 
 def make_app(folder: Path) -> FastAPI:
     return create_app(
-        token=TOKEN, host=HOST, static_dir=folder, data_dir=folder / "data", pick_folder=None
+        token=TOKEN,
+        host=HOST,
+        static_dir=folder,
+        data_dir=folder / "data",
+        pick_folder=None,
+        embedder=None,
     )
 
 
