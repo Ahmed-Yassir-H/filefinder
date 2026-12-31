@@ -1,6 +1,6 @@
 [project]
 name = "filefinder"
-version = "0.1.0"
+version = "0.2.0"
 description = "A private desktop app that finds your files by meaning"
 readme = "README.md"
 license = "MIT"
@@ -8,6 +8,8 @@ license-files = ["LICENSE"]
 requires-python = ">=3.13,<3.14"
 dependencies = [
     "fastapi>=0.170",
+    "pypdfium2>=5.16.1",
+    "python-docx>=1.2.0",
     "pywebview>=6.2",
     "uvicorn>=0.58",
 ]
@@ -20,6 +22,7 @@ dev = [
     "httpx2>=2.18",
     "mypy>=1.18",
     "pytest>=8.4",
+    "reportlab>=5.2.0",
     "ruff>=0.14",
 ]
 
@@ -40,7 +43,7 @@ select = ["E", "F", "I", "B", "UP", "S", "PTH", "RUF"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["S101", "S105", "S106"]
-"scripts/*" = ["S603", "S607"]
+"scripts/*" = ["S603", "S607", "T201"]
 
 [tool.mypy]
 strict = true
@@ -48,6 +51,10 @@ files = ["src", "tests", "scripts"]
 
 [[tool.mypy.overrides]]
 module = "webview.*"
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["pypdfium2.*", "reportlab.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

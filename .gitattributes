@@ -1,4 +1,5 @@
 * text=auto eol=lf
+samples/** -text
 *.pdf binary
 *.docx binary
 *.png binary

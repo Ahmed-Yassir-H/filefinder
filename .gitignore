@@ -6,6 +6,7 @@
 *.key
 
 # App data: search index, logs, models
+/data*/
 /data/
 /models/
 *.db
