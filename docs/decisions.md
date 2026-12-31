@@ -87,3 +87,25 @@ The plan was to use the sqlite-vec extension. In a test with 50,000 passages it 
 ## 13. The model is downloaded by a separate script
 
 The app contains no code that goes online. The script pins an exact version and checks its fingerprint. ONNX Runtime can report usage to Microsoft on Windows, so FileFinder turns that off.
+
+## 14. Events are hints, and scans find the truth
+
+The watchdog library reports file changes. FileFinder does not trust the details. An event only starts a scan of that folder, which compares the real files with the index. A missed, repeated or misleading event therefore cannot damage the index.
+
+FileFinder waits for one quiet second first, because saving a file causes several events. A full check every 15 minutes catches anything that was not reported.
+
+**Avoiding endless scans:** reading a file, or saving the index, must not look like a change. Both have tests.
+
+**Trade-off:** one change makes FileFinder list the whole folder again. Unchanged files are not opened. In a test with 1,000 files, a scan with no changes took about 0.05 seconds.
+
+## 15. Renamed files keep their text and meanings
+
+A new file with exactly the same content as a missing one is treated as renamed, so the slow work is not repeated. The content is compared by its SHA-256 fingerprint, not by name or date.
+
+## 16. The page names files by number
+
+"Open file" sends the number of an indexed file, never a path. Before opening it, the server checks again that it is a supported document really inside a chosen folder. A harmful page or an outdated index cannot make FileFinder open a program or another file.
+
+## 17. Deleting app data empties the index file
+
+The index is emptied and rebuilt while the app runs, instead of deleting a file that is in use. A test checks that no old text or file names remain in it.

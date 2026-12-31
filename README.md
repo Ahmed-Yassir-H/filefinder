@@ -2,7 +2,7 @@
 
 A private desktop app for Windows and Mac that finds your files by meaning. Ask "is my vehicle protected?" and it finds `1234.pdf`, because of the insurance certificate inside.
 
-**Status: early development.** Milestone 3 of 7 is done: FileFinder finds files by meaning and by exact words. Opening files from the results and live updates come next.
+**Status: early development.** Milestone 4 of 7 is done: FileFinder has its full interface and keeps itself up to date. Reading scans and optional AI answers come next.
 
 ## What it does today
 
@@ -11,8 +11,10 @@ A private desktop app for Windows and Mac that finds your files by meaning. Ask 
 - Combines that with exact words, which are better for names and reference numbers.
 - Shows the file, page and matching text, and says why each file was found.
 - Finds an exact phrase when you put it in "quotes".
-- Notices added, changed and deleted files when it starts, or when you press **Check for changes**.
+- Filters results by file type, date and folder, and opens a file in your normal program for it.
+- Notices added, changed, renamed and deleted files by itself, usually within a few seconds. You can pause it.
 - Lists files it could not read, and says why.
+- Offers light and dark colours, and can delete all of its own data without touching your files.
 
 ## Practice results
 
@@ -34,6 +36,8 @@ Ranges cover short pages and longer pages with unrelated text. MRR shows how nea
 - Scanned pages and images are not readable yet.
 - Word, text and Markdown results have no page number, because those files do not store fixed pages.
 - Text in Word headers, footers, footnotes and text boxes is not read.
+- Pausing lasts until you resume or close the app.
+- A file moved from one chosen folder to another is read again.
 - Links and hidden files are skipped. Network folders and files stored only online are not read.
 - The Mac window has not been tried on a real Mac. The automatic tests run on Mac in a browser.
 
@@ -79,6 +83,8 @@ git config core.hooksPath .githooks
 - Every launch creates a new secret token, which stops other websites from using the server.
 - The app has no tracking and loads nothing from the internet. The model runs on your computer, and a test checks that the app's Python code opens no network connection while using it.
 - Documents are opened for reading only. Removing a folder deletes its data from the index, never your files.
+- **Open file** works only for documents inside your chosen folders.
+- **Delete all app data** erases the index, your folder list and your settings. The downloaded model stays, because it holds nothing about you.
 - The index holds text from your documents and is not encrypted. It stays in your user account's app data folder.
 
 See [technical decisions](docs/decisions.md) for the reasons behind the design.
