@@ -1,0 +1,136 @@
+"""Keyword search and the index file."""
+
+import sqlite3
+from pathlib import Path
+
+import pytest
+
+from filefinder.chunking import Chunk
+from filefinder.store import FileRecord, SnippetPart, Store, parse_query
+
+
+@pytest.fixture
+def folder_id(store: Store) -> int:
+    return store.add_folder(Path("/fake"))
+
+
+def save(store: Store, folder_id: int, name: str, *texts: str) -> None:
+    chunks = [Chunk(page, text) for page, text in enumerate(texts, start=1)]
+    assert store.save_file(folder_id, FileRecord(f"/fake/{name}", 1, 1, name, "ok"), chunks)
+
+
+def names(store: Store, query: str) -> list[str]:
+    return [hit.name for hit in store.search(query).hits]
+
+
+def test_finds_the_right_file_page_and_words(store: Store, folder_id: int) -> None:
+    save(store, folder_id, "1234.pdf", "Welcome", "Your policy number is HL-MOTOR-20391.")
+    save(store, folder_id, "other.pdf", "Nothing relevant")
+    (hit,) = store.search("hl-motor-20391").hits
+    assert (hit.name, hit.page) == ("1234.pdf", 2)
+    assert [part.text for part in hit.snippet if part.match] == ["HL", "MOTOR", "20391"]
+
+
+def test_ignores_capitals_and_accents(store: Store, folder_id: int) -> None:
+    save(store, folder_id, "a.txt", "Résumé for the CAFÉ")
+    assert names(store, "resume cafe") == ["a.txt"]
+
+
+def test_finds_file_names_too(store: Store, folder_id: int) -> None:
+    save(store, folder_id, "tenancy_agreement.pdf", "Hello")
+    assert names(store, "tenancy") == ["tenancy_agreement.pdf"]
+
+
+def test_each_file_appears_once_with_its_best_passage(store: Store, folder_id: int) -> None:
+    save(store, folder_id, "a.pdf", "car " + "filler " * 100, "car car car", "nothing")
+    (hit,) = store.search("car").hits
+    assert hit.page == 2
+
+
+def test_a_long_file_does_not_hide_other_files(store: Store, folder_id: int) -> None:
+    save(store, folder_id, "long.pdf", *["apple"] * 1000)
+    save(store, folder_id, "short.pdf", "apple and many other fruits in a longer sentence")
+    assert set(names(store, "apple")) == {"long.pdf", "short.pdf"}
+
+
+def test_falls_back_to_some_of_the_words_and_says_so(store: Store, folder_id: int) -> None:
+    save(store, folder_id, "a.txt", "The insurance letter")
+    results = store.search("where is my insurance letter")
+    assert [hit.name for hit in results.hits] == ["a.txt"]
+    assert not results.all_words
+    assert store.search("insurance letter").all_words
+
+
+def test_quotes_find_an_exact_phrase(store: Store, folder_id: int) -> None:
+    save(store, folder_id, "right.txt", "a red car")
+    save(store, folder_id, "wrong.txt", "a car painted red")
+    assert names(store, '"red car"') == ["right.txt"]
+
+
+@pytest.mark.parametrize(
+    "query",
+    ["", "   ", "***", '"', '""', "' OR 1=1 --", "NEAR(", "text:", "a AND", "^x", "\x00"],
+)
+def test_special_characters_never_cause_an_error(store: Store, folder_id: int, query: str) -> None:
+    save(store, folder_id, "a.txt", "plain words")
+    store.search(query)
+
+
+def test_search_commands_are_treated_as_words() -> None:
+    assert parse_query('cat NOT dog "exact phrase"') == [
+        '"cat"',
+        '"NOT"',
+        '"dog"',
+        '"exact phrase"',
+    ]
+
+
+def test_limit(store: Store, folder_id: int) -> None:
+    for number in range(5):
+        save(store, folder_id, f"{number}.txt", "same words")
+    assert len(store.search("same", limit=3).hits) == 3
+
+
+def test_snippet_text_is_kept_exactly(store: Store, folder_id: int) -> None:
+    save(store, folder_id, "a.txt", "<b>bold</b> move")
+    assert store.search("move").hits[0].snippet == [
+        SnippetPart("<b>bold</b> ", False),
+        SnippetPart("move", True),
+    ]
+
+
+def test_saving_again_replaces_old_text(store: Store, folder_id: int) -> None:
+    save(store, folder_id, "a.txt", "old words")
+    save(store, folder_id, "a.txt", "new words")
+    assert names(store, "old") == []
+    assert names(store, "new") == ["a.txt"]
+
+
+def test_removing_a_folder_erases_its_text_from_disk(store: Store, folder_id: int) -> None:
+    other = store.add_folder(Path("/other"))
+    save(store, folder_id, "a.txt", "zanzibarsecret " * 50)
+    store.save_file(other, FileRecord("/other/b.txt", 1, 1, "b", "ok"), [Chunk(None, "kept")])
+
+    def on_disk(text: bytes) -> bool:
+        return any(text in file.read_bytes().lower() for file in store.path.parent.iterdir())
+
+    assert on_disk(b"zanzibarsecret")
+    assert store.remove_folder(folder_id)
+    assert not on_disk(b"zanzibarsecret")
+    assert names(store, "zanzibarsecret") == []
+    assert names(store, "kept") == ["b.txt"]
+
+
+def test_a_removed_folder_cannot_gain_files(store: Store, folder_id: int) -> None:
+    store.remove_folder(folder_id)
+    record = FileRecord("/fake/a.txt", 1, 1, "a", "ok")
+    assert not store.save_file(folder_id, record, [Chunk(None, "late")])
+    assert store.search("late").hits == []
+
+
+def test_index_from_another_version_is_refused(store: Store) -> None:
+    db = sqlite3.connect(store.path)
+    db.execute("PRAGMA user_version = 999")
+    db.close()
+    with pytest.raises(RuntimeError, match="different version"):
+        Store(store.path)
