@@ -1,5 +1,6 @@
 """Runs every check at the same time. Usage: uv run python scripts/check.py"""
 
+import io
 import os
 import shutil
 import subprocess
@@ -57,6 +58,9 @@ def report(result: tuple[str, bool, float, str]) -> bool:
 
 
 def main() -> int:
+    # Some Windows consoles cannot show symbols such as a tick, which test tools print.
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     # Half the processor threads, so the computer stays usable.
     workers = max(2, (os.cpu_count() or 4) // 2)
     with ThreadPoolExecutor(workers) as pool:
