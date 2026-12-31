@@ -132,11 +132,14 @@ test("filters by file type", async ({ page, running }) => {
   const names = page.getByRole("region", { name: "Search" }).getByRole("heading");
   await page.getByLabel("Find by").selectOption("keyword");
   await searchFor(page, "RM");
-  await expect(names).toHaveCount(4);
+  await expect(names).toHaveCount(5);
   await page.getByLabel("File type").selectOption("PDF");
   await expect(names).toHaveText(["1234.pdf"]);
+  // The words in this one were read from a photo.
+  await page.getByLabel("File type").selectOption("Picture");
+  await expect(names).toHaveText(["IMG_2041.jpg"]);
   await page.getByRole("button", { name: "Clear filters" }).click();
-  await expect(names).toHaveCount(4);
+  await expect(names).toHaveCount(5);
 });
 
 test("notices added, renamed and deleted files, but not while paused", async ({ page, running }) => {
@@ -210,4 +213,44 @@ test("finds a badly named file by meaning", async ({ page, running }) => {
     await expect(results.getByRole("listitem").first()).toContainText("Page 2");
     await expect(results.getByText("Similar meaning").first()).toBeVisible();
   }
+});
+
+test("reads a scan, and offers AI answers only after they are turned on", async ({ page, running }) => {
+  // The pretend model stands in for Ollama, which is not on every computer.
+  await page.route("**/api/answers", async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    const response = await route.fetch();
+    const settings = (await response.json()) as { enabled: boolean };
+    return route.fulfill({ json: { ...settings, state: settings.enabled ? "ready" : null } });
+  });
+  await page.route("**/api/answer", (route) =>
+    route.fulfill({
+      json: {
+        statements: [
+          {
+            text: "The rabies vaccine was given on 8 April 2026.",
+            quote: "Rabies vaccine given on 8 April 2026",
+            file_id: 1,
+            name: "scan_0110.pdf",
+            page: 2,
+          },
+        ],
+      },
+    }),
+  );
+  await page.goto(running.address);
+  await addSamples(page, running.samples);
+  await searchFor(page, "rabies vaccine");
+  const results = page.getByRole("region", { name: "Search" });
+  await expect(results.getByRole("heading", { name: "scan_0110.pdf" })).toBeVisible();
+  const ask = page.getByRole("button", { name: "Write an AI answer" });
+  await expect(ask).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Folders and settings" }).click();
+  await page.getByLabel("Offer AI answers").check();
+  await expect(page.getByText(/^Ready\./)).toBeVisible();
+  await page.getByRole("button", { name: "Find files" }).click();
+  await ask.click();
+  await expect(page.getByText("The rabies vaccine was given on 8 April 2026.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Open scan_0110.pdf, page 2" })).toBeVisible();
 });

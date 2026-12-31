@@ -30,6 +30,7 @@ const normal: Answers = {
   "GET folders": () => Response.json([folder]),
   "GET problems": () => Response.json([]),
   "GET progress": () => Response.json(idle),
+  "GET answers": () => Response.json({ enabled: false, state: null }),
 };
 
 /** A pretend server. Returns the calls it receives. */
@@ -328,4 +329,117 @@ test("deleting app data asks first and forgets the last search", async () => {
   expect(await screen.findByText(/^All app data was deleted/)).toBeTruthy();
   expect(sent(mock, "data")).toHaveLength(1);
   expect(screen.queryByText("1234.pdf")).toBeNull();
+});
+
+const answersOn = { "GET answers": () => Response.json({ enabled: true, state: "ready" }) };
+const statement = {
+  text: "Your policy number is HL-1.",
+  quote: "Policy number: HL-1",
+  file_id: 7,
+  name: "1234.pdf",
+  page: 2,
+};
+
+test("answers are not offered while they are off or not ready", async () => {
+  for (const settings of [
+    { enabled: false, state: null },
+    { enabled: true, state: "not_running" },
+  ]) {
+    serve({
+      "POST search": () => Response.json(oneHit),
+      "GET answers": () => Response.json(settings),
+    });
+    render(<App />);
+    await searchFor("number");
+    await screen.findByRole("heading", { name: "1234.pdf" });
+    expect(screen.queryByRole("button", { name: "Write an AI answer" })).toBeNull();
+    cleanup();
+  }
+});
+
+test("shows an answer with its quote and source", async () => {
+  const mock = serve({
+    ...answersOn,
+    "POST search": () => Response.json(oneHit),
+    "POST answer": () => Response.json({ statements: [statement] }),
+    "POST files/7/open": done,
+  });
+  render(<App />);
+  await searchFor("number");
+  fireEvent.click(await screen.findByRole("button", { name: "Write an AI answer" }));
+  expect(await screen.findByText("Your policy number is HL-1.")).toBeTruthy();
+  expect(screen.getByText("Policy number: HL-1").tagName).toBe("BLOCKQUOTE");
+  expect(screen.getByText(/which can be wrong/)).toBeTruthy();
+  expect(sent(mock, "answer")).toEqual(sent(mock, "search"));
+  fireEvent.click(screen.getByRole("button", { name: "Open 1234.pdf, page 2" }));
+  await waitFor(() => expect(sent(mock, "files/7/open")).toHaveLength(1));
+});
+
+test("does not show the same words twice", async () => {
+  const copied = { ...statement, text: "Policy number: HL-1.", quote: "policy number HL-1" };
+  serve({
+    ...answersOn,
+    "POST search": () => Response.json(oneHit),
+    "POST answer": () => Response.json({ statements: [copied] }),
+  });
+  render(<App />);
+  await searchFor("number");
+  fireEvent.click(await screen.findByRole("button", { name: "Write an AI answer" }));
+  await screen.findByText("Policy number: HL-1.");
+  expect(document.querySelector("blockquote")).toBeNull();
+});
+
+test("says when there is no answer that can be proved", async () => {
+  serve({
+    ...answersOn,
+    "POST search": () => Response.json(oneHit),
+    "POST answer": () => Response.json({ statements: [] }),
+  });
+  render(<App />);
+  await searchFor("number");
+  fireEvent.click(await screen.findByRole("button", { name: "Write an AI answer" }));
+  expect(await screen.findByText(/^I couldn't find it/)).toBeTruthy();
+});
+
+test("an answer can be stopped, and its late reply is ignored", async () => {
+  const mock = serve({
+    ...answersOn,
+    "POST search": () => Response.json(oneHit),
+  });
+  const usual = mock.getMockImplementation()!;
+  let reply = () => {};
+  mock.mockImplementation((url, options) => {
+    if (url !== "/api/answer") return usual(url, options);
+    if (options.method === "DELETE") return Promise.resolve(done());
+    return new Promise((resolve) => {
+      reply = () => resolve(Response.json({ statements: [statement] }));
+    });
+  });
+  render(<App />);
+  await searchFor("number");
+  fireEvent.click(await screen.findByRole("button", { name: "Write an AI answer" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
+  expect(mock.mock.calls.some(([url, o]) => url === "/api/answer" && o.method === "DELETE")).toBe(
+    true,
+  );
+  reply();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(screen.queryByText(statement.text)).toBeNull();
+  expect(screen.getByRole("button", { name: "Write an AI answer" })).toBeTruthy();
+});
+
+test("answers can be turned on, with help when Ollama is missing", async () => {
+  let enabled = false;
+  const mock = serve({
+    "GET answers": () => Response.json({ enabled, state: enabled ? "not_running" : null }),
+    "PUT answers": () => {
+      enabled = true;
+      return done();
+    },
+  });
+  render(<App />);
+  await openSettings();
+  fireEvent.click(screen.getByLabelText("Offer AI answers"));
+  expect(await screen.findByText(/^Ollama is not running/)).toBeTruthy();
+  expect(sent(mock, "answers")).toContainEqual({ enabled: true });
 });

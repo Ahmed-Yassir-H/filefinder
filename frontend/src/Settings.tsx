@@ -5,6 +5,7 @@ import {
   pickFolder,
   removeFolder,
   startScan,
+  type AnswerSettings,
   type Problem,
   type Theme,
 } from "./api";
@@ -17,6 +18,8 @@ interface Props {
   version: string;
   onThemeChange: (theme: Theme) => void;
   onDeleted: () => void;
+  answers: AnswerSettings;
+  onAnswersChange: (enabled: boolean) => void;
 }
 
 export function Settings(props: Props) {
@@ -32,6 +35,7 @@ export function Settings(props: Props) {
         <p className="error">The model for finding files by meaning did not work. Exact words work.</p>
       )}
       {problems.length > 0 && <Problems problems={problems} />}
+      <Answers settings={props.answers} onChange={props.onAnswersChange} />
       <section aria-labelledby="appearance-title">
         <h2 id="appearance-title">Appearance</h2>
         <label className="field">
@@ -72,8 +76,8 @@ function Folders({ index, canBrowse }: { index: Index; canBrowse: boolean }) {
     <section aria-labelledby="folders-title">
       <h2 id="folders-title">Folders</h2>
       <p className="note">
-        FileFinder reads PDF, Word (.docx), text and Markdown files, and notices when they change.
-        It never changes them.
+        FileFinder reads PDF, Word (.docx), text and Markdown files, and text in JPG and PNG
+        pictures. It notices when files change, and never changes them.
       </p>
       {canBrowse && (
         <button type="button" className="primary" onClick={() => void run(browse)}>
@@ -193,3 +197,36 @@ function DeleteData({ index, onDeleted }: { index: Index; onDeleted: () => void 
     </section>
   );
 }
+
+interface AnswersProps {
+  settings: AnswerSettings;
+  onChange: (enabled: boolean) => void;
+}
+
+function Answers({ settings, onChange }: AnswersProps) {
+  return (
+    <section aria-labelledby="answers-title">
+      <h2 id="answers-title">AI answers</h2>
+      <p className="note">
+        Optional. A small AI model on this computer writes a short answer from the files it finds,
+        and shows the exact words it used. Nothing is sent over the internet. It is slow, and it can
+        be wrong.
+      </p>
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={settings.enabled}
+          onChange={(event) => onChange(event.target.checked)}
+        />
+        Offer AI answers
+      </label>
+      {settings.enabled && settings.state && <p role="status">{STATES[settings.state]}</p>}
+    </section>
+  );
+}
+
+const STATES = {
+  ready: "Ready. Search for something, then choose “Write an AI answer”.",
+  not_running: "Ollama is not running. Install it from ollama.com, or start it, then come back here.",
+  no_model: "Ollama is running, but the model is missing. In a terminal, run: ollama pull qwen3.5:2b",
+};

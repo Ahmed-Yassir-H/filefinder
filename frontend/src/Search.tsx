@@ -8,6 +8,7 @@ import {
   type Query,
   type SearchResults,
 } from "./api";
+import { Answer } from "./Answer";
 import { daysAgo } from "./dates";
 import type { Index } from "./useIndex";
 
@@ -29,18 +30,22 @@ const TYPES = [
   [".docx", "Word"],
   [".txt", "Text"],
   [".md", "Markdown"],
+  [".jpg .jpeg .png", "Picture"],
 ] as const;
 
 interface Props {
   index: Index;
   onChooseFolders: () => void;
+  answersOn: boolean;
 }
 
-export function Search({ index, onChooseFolders }: Props) {
+export function Search({ index, onChooseFolders, answersOn }: Props) {
   const [text, setText] = useState("");
   const [options, setOptions] = useState<Options>({ mode: "combined", ...NO_FILTERS });
   const [results, setResults] = useState<SearchResults | null>(null);
   const [error, setError] = useState("");
+  /** The question behind the results on screen. Each search makes a new one. */
+  const [asked, setAsked] = useState<Query | null>(null);
   const latest = useRef(0);
   const searched = useRef("");
 
@@ -56,8 +61,10 @@ export function Search({ index, onChooseFolders }: Props) {
     // Ignore an old answer that arrives after a newer search.
     const request = ++latest.current;
     try {
-      const found = await search(toQuery(words, withoutRemovedFolder(chosen)));
+      const query = toQuery(words, withoutRemovedFolder(chosen));
+      const found = await search(query);
       if (request !== latest.current) return;
+      setAsked(query);
       setResults(found);
       setError("");
     } catch (problem) {
@@ -79,10 +86,10 @@ export function Search({ index, onChooseFolders }: Props) {
     void find(searched.current, chosen);
   }
 
-  async function open(hit: Hit) {
+  async function open(fileId: number) {
     setError("");
     try {
-      await openFile(hit.file_id);
+      await openFile(fileId);
     } catch (problem) {
       setError((problem as Error).message);
     }
@@ -140,10 +147,17 @@ export function Search({ index, onChooseFolders }: Props) {
           Clear filters
         </button>
       )}
+      {answersOn && asked && results && results.hits.length > 0 && (
+        <Answer
+          key={JSON.stringify(asked)}
+          query={asked}
+          onOpen={(fileId) => void open(fileId)}
+        />
+      )}
       {results && results.hits.length > 0 && (
         <ol className="results">
           {results.hits.map((hit) => (
-            <Result key={hit.file_id} hit={hit} onOpen={() => void open(hit)} />
+            <Result key={hit.file_id} hit={hit} onOpen={() => void open(hit.file_id)} />
           ))}
         </ol>
       )}
@@ -241,7 +255,7 @@ function toQuery(text: string, options: Options): Query {
   return {
     text,
     mode,
-    extensions: type ? [type] : [],
+    extensions: type ? type.split(" ") : [],
     folder_id: folder ? Number(folder) : null,
     modified_from: days ? daysAgo(days) : (when === "custom" && from) || null,
     modified_to: (when === "custom" && to) || null,

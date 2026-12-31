@@ -1,5 +1,13 @@
 import { useEffect, useState } from "react";
-import { getHealth, setTheme as saveTheme, type Health, type Theme } from "./api";
+import {
+  getAnswerSettings,
+  getHealth,
+  setAnswers,
+  setTheme as saveTheme,
+  type AnswerSettings,
+  type Health,
+  type Theme,
+} from "./api";
 import { Search } from "./Search";
 import { Settings } from "./Settings";
 import { StatusBar } from "./StatusBar";
@@ -51,7 +59,31 @@ interface MainProps {
 function Main({ health, theme, setTheme }: MainProps) {
   const [view, setView] = useState<"search" | "settings">("search");
   const [timesDeleted, setTimesDeleted] = useState(0);
+  const [answers, setAnswerSettings] = useState<AnswerSettings>({ enabled: false, state: null });
   const index = useIndex();
+
+  // Look again on each visit to the settings, as Ollama may have been started since.
+  useEffect(() => {
+    let active = true;
+    getAnswerSettings()
+      .then((settings) => active && setAnswerSettings(settings))
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [view, timesDeleted]);
+
+  function changeAnswers(enabled: boolean) {
+    // Show the choice at once, because looking for Ollama can take a few seconds.
+    setAnswerSettings({ enabled, state: null });
+    void index.run(async () => {
+      try {
+        await setAnswers(enabled);
+      } finally {
+        setAnswerSettings(await getAnswerSettings());
+      }
+    });
+  }
 
   function changeTheme(choice: Theme) {
     setTheme(choice);
@@ -98,6 +130,7 @@ function Main({ health, theme, setTheme }: MainProps) {
             key={timesDeleted}
             index={index}
             onChooseFolders={() => setView("settings")}
+            answersOn={answers.enabled && answers.state === "ready"}
           />
         </div>
         <div hidden={view !== "settings"}>
@@ -107,6 +140,8 @@ function Main({ health, theme, setTheme }: MainProps) {
             theme={theme}
             version={health.version}
             onThemeChange={changeTheme}
+            answers={answers}
+            onAnswersChange={changeAnswers}
             onDeleted={forgetEverything}
           />
         </div>

@@ -56,6 +56,20 @@ export interface SearchResults {
   used_meaning: boolean;
 }
 
+export interface AnswerSettings {
+  enabled: boolean;
+  /** Not checked while answers are off. */
+  state: "ready" | "not_running" | "no_model" | null;
+}
+
+export interface Statement {
+  text: string;
+  quote: string;
+  file_id: number;
+  name: string;
+  page: number | null;
+}
+
 /** Take the launch token out of the address, so it is no longer visible there. */
 export function rememberToken(): void {
   const token = new URLSearchParams(window.location.hash.slice(1)).get("token");
@@ -97,3 +111,8 @@ export const getProblems = () => call<Problem[]>("GET", "problems");
 export const search = (query: Query) => call<SearchResults>("POST", "search", query);
 export const openFile = (id: number) => call<undefined>("POST", `files/${id}/open`);
 export const deleteAllData = () => call<undefined>("DELETE", "data");
+export const getAnswerSettings = () => call<AnswerSettings>("GET", "answers");
+export const setAnswers = (enabled: boolean) => call<undefined>("PUT", "answers", { enabled });
+export const askForAnswer = (query: Query) =>
+  call<{ statements: Statement[] }>("POST", "answer", query);
+export const stopAnswer = () => call<undefined>("DELETE", "answer");
