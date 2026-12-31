@@ -1,6 +1,6 @@
 # Security review
 
-Reviewed on 31 December 2026 for FileFinder 0.6.0. This is the developer's own review with automated tests, not an independent audit.
+Reviewed on 31 December 2026 for FileFinder 0.6.0, and updated the same day for 1.0.0. This is the project's own review, backed by automated tests. It is not an independent audit.
 
 ## What is protected
 
@@ -28,12 +28,11 @@ The user's documents, the search index made from them, and the questions they as
 1. **Files are now read in a separate process.** Before, a file that crashed the PDF library would have closed the app.
 2. **A damaged index no longer stops the app from opening.** FileFinder makes a new one and says so.
 3. **Network use is now checked by asking the operating system**, for the app and its helper, while indexing and searching. Earlier tests watched only Python code.
-
 4. **Found later, in version 1.0.0:** if the helper process ended while it was still starting, the app could wait for up to 12 minutes. It now notices within a second.
 
 ## Dependencies
 
-All 65 Python packages were checked against the OSV database, and the interface packages with `npm audit`. One known problem was found:
+All 72 Python packages, including the tools that build the installers, were checked against the OSV database, and the interface packages with `npm audit`. GitHub also sends an alert when a new problem is found in one of them. One known problem was found:
 
 - **Pillow 13.0.0, GHSA-rr9w-vmjp-9cg9 (moderate):** a crash in the ImageMath feature with a special TIFF picture. FileFinder does not use ImageMath and refuses TIFF files, so it is not affected. No fixed version was available on the day of the review.
 
@@ -43,8 +42,10 @@ All 65 Python packages were checked against the OSV database, and the interface 
 - **The helper process is not a full sandbox.** It limits crashes and endless work, but runs with the user's rights and has no memory limit.
 - **The network test takes samples** about every 10 milliseconds, so it could miss an extremely short connection. Address look-ups made by the operating system are not covered.
 - **Windows, the web view and Ollama** are separate programs with their own update and reporting behaviour.
+- **The installers are not signed**, so Windows and macOS cannot confirm who made them. Download them only from this repository's releases page.
+- **There are no automatic updates.** A security fix reaches people only when they install the new version.
 - **AI answers can still be misleading.** The checks catch invented quotes and numbers, not every wrong wording.
 
 ## Reporting a problem
 
-While the project is private, tell the owner directly. Do not include real documents.
+Please do not describe a security problem in a public issue. Use [private reporting](https://github.com/Ahmed-Yassir-H/filefinder/security/advisories/new) instead, which only the owner can read. You need a free GitHub account. Say which version you use and how to repeat the problem, and do not include real documents.
