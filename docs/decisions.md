@@ -109,3 +109,33 @@ A new file with exactly the same content as a missing one is treated as renamed,
 ## 17. Deleting app data empties the index file
 
 The index is emptied and rebuilt while the app runs, instead of deleting a file that is in use. A test checks that no old text or file names remain in it.
+
+## 18. Reading scans with Tesseract inside a Python package
+
+The tesserocr package contains Tesseract for Windows and Mac, so nobody has to install a separate program. The small "fast" language files for English and Malay are downloaded once and checked by fingerprint.
+
+In a PDF, only pages without any text are treated as scans. If Tesseract is not confident about a picture, its text is ignored, because photos without text produce nonsense words.
+
+**Safety:** only real JPG and PNG files are opened, and very large pictures are refused before they are unpacked.
+
+**Limits:** sideways and strongly tilted pages are not corrected. The package needs macOS 15.
+
+## 19. AI answers must prove themselves
+
+A small model makes mistakes, and a document can contain text that tries to give it orders. FileFinder therefore treats the model's reply as untrusted:
+
+1. If search finds no good evidence, the model is not asked at all.
+2. The model gets only the best passages and no tools, so it cannot do anything except write.
+3. It must return a fixed form: each statement with a passage number and an exact quote.
+4. FileFinder checks that the quote is in that passage, and that the statement has no numbers that the passage lacks.
+5. Statements that fail are thrown away. If none are left, the answer is "I couldn't find it".
+
+**Limit:** a true quote can still be described wrongly, so the quote and an "open" button are always shown.
+
+**What testing changed:** the model first missed answers on the next page of the right file. It now also gets the passages before and after the best one.
+
+## 20. Ollama is optional and fixed to this computer
+
+Ollama runs the chat model because it is easy to install on both systems, and people without it lose nothing else. Its address is written in the code as 127.0.0.1 and ignores environment variables. Ollama can also offer online models, so a model that names a remote computer is never used.
+
+Answers are written only when asked for, because each one takes several seconds of full processor use.
