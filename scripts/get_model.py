@@ -11,11 +11,11 @@ from pathlib import Path
 from filefinder.models import (
     CANDIDATES,
     DEFAULT_MODEL,
-    MODELS_DIR,
     OCR_DIR,
     OCR_LANGUAGES,
     ModelFile,
 )
+from filefinder.resources import MODELS_DIR
 
 
 def fingerprint(path: Path) -> str:

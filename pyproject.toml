@@ -1,6 +1,6 @@
 [project]
 name = "filefinder"
-version = "0.6.0"
+version = "1.0.0"
 description = "A private desktop app that finds your files by meaning"
 readme = "README.md"
 license = "MIT"
@@ -24,6 +24,9 @@ dependencies = [
 filefinder = "filefinder.__main__:main"
 
 [dependency-groups]
+build = [
+    "pyinstaller>=6.22.3",
+]
 dev = [
     "httpx2>=2.18",
     "mypy>=1.18",
@@ -44,13 +47,13 @@ packages = ["src/filefinder"]
 [tool.ruff]
 line-length = 100
 src = ["src", "tests", "scripts", "evaluation"]
-extend-exclude = [".python", "frontend"]
+extend-exclude = [".python", "frontend", "build", "dist", "*.spec"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "S", "PTH", "RUF"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/*" = ["S101", "S105", "S106", "S310"]
+"tests/*" = ["S101", "S105", "S106", "S310", "S603"]
 "evaluation/final_set.py" = ["E501"]
 "evaluation/*" = ["T201"]
 "scripts/*" = ["S603", "S607", "T201"]
@@ -65,7 +68,7 @@ module = "webview.*"
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
-module = ["onnxruntime.*", "pypdfium2.*", "reportlab.*", "tesserocr.*"]
+module = ["onnxruntime.*", "pypdfium2.*", "reportlab.*", "tesserocr.*", "PyInstaller.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
