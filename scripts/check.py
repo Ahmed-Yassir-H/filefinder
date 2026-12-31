@@ -20,7 +20,10 @@ def python(*args: str) -> list[str]:
 
 
 def npm(script: str) -> list[str]:
-    return [shutil.which("npm") or "npm", "run", script]
+    program = shutil.which("npm")
+    if program is None:
+        raise SystemExit("npm was not found. Install Node.js, then open a new terminal.")
+    return [program, "run", script]
 
 
 CHECKS: list[Check] = [
