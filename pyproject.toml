@@ -1,6 +1,6 @@
 [project]
 name = "filefinder"
-version = "0.2.0"
+version = "0.3.0"
 description = "A private desktop app that finds your files by meaning"
 readme = "README.md"
 license = "MIT"
@@ -8,9 +8,12 @@ license-files = ["LICENSE"]
 requires-python = ">=3.13,<3.14"
 dependencies = [
     "fastapi>=0.170",
+    "numpy>=2.6.0",
+    "onnxruntime>=1.32.0",
     "pypdfium2>=5.16.1",
     "python-docx>=1.2.0",
     "pywebview>=6.2",
+    "tokenizers>=1.0.1",
     "uvicorn>=0.58",
 ]
 
@@ -35,7 +38,7 @@ packages = ["src/filefinder"]
 
 [tool.ruff]
 line-length = 100
-src = ["src", "tests", "scripts"]
+src = ["src", "tests", "scripts", "evaluation"]
 extend-exclude = [".python", "frontend"]
 
 [tool.ruff.lint]
@@ -43,20 +46,23 @@ select = ["E", "F", "I", "B", "UP", "S", "PTH", "RUF"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["S101", "S105", "S106"]
+"evaluation/*" = ["T201"]
 "scripts/*" = ["S603", "S607", "T201"]
 
 [tool.mypy]
+mypy_path = ["scripts", "tests", "evaluation"]
 strict = true
-files = ["src", "tests", "scripts"]
+files = ["src", "tests", "scripts", "evaluation"]
 
 [[tool.mypy.overrides]]
 module = "webview.*"
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
-module = ["pypdfium2.*", "reportlab.*"]
+module = ["onnxruntime.*", "pypdfium2.*", "reportlab.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["scripts", "tests"]
 addopts = "-ra"
