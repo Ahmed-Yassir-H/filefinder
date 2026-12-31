@@ -108,3 +108,28 @@ MINILM = Model(
 CANDIDATES = (E5_SMALL, E5_SMALL_FULL, MINILM)
 # Chosen by comparing the candidates. See docs/decisions.md.
 DEFAULT_MODEL = MINILM
+
+# For reading scans and photos. The licence is Apache-2.0.
+_TESSDATA = (
+    "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/"
+    "88169441a5a6de8aa40939d709b3db1ab4270774/"
+)
+OCR_DIR = MODELS_DIR / "tessdata"
+OCR_LANGUAGES = (
+    ModelFile(
+        "eng.traineddata",
+        _TESSDATA + "eng.traineddata",
+        4,
+        "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2",
+    ),
+    ModelFile(
+        "msa.traineddata",
+        _TESSDATA + "msa.traineddata",
+        2,
+        "e41a3e5febfec50c90371eb1cbb17a48b10cad387900e3420b1f134c1b766cba",
+    ),
+)
+
+
+def ocr_is_installed() -> bool:
+    return all((OCR_DIR / file.name).is_file() for file in OCR_LANGUAGES)

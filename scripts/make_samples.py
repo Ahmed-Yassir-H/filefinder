@@ -9,8 +9,10 @@ import sys
 from pathlib import Path
 
 import docx
+from PIL import Image, ImageDraw, ImageFont
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.pdfencrypt import StandardEncryption
+from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen.canvas import Canvas
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -37,6 +39,36 @@ def scanned_pdf() -> bytes:
     for number in range(12):
         canvas.rect(72, 740 - number * 24, 300 - number * 9, 10, fill=1)
     canvas.showPage()
+    canvas.save()
+    return buffer.getvalue()
+
+
+def picture(lines: list[str], *, size: int = 40, tilt: float = 0) -> Image.Image:
+    """Fake paper with printed text, a little tilted, like a photo or a scan."""
+    font = ImageFont.load_default(size)
+    height = size * 2 * (len(lines) + 2)
+    paper = Image.new("L", (size * 34, height), 244)
+    draw = ImageDraw.Draw(paper)
+    for number, line in enumerate(lines):
+        draw.text((size * 2, size * 2 * (number + 1)), line, fill=35, font=font)
+    return paper.rotate(tilt, resample=Image.Resampling.BICUBIC, fillcolor=244)
+
+
+def picture_file(image: Image.Image, kind: str) -> bytes:
+    buffer = io.BytesIO()
+    image.save(buffer, kind)
+    return buffer.getvalue()
+
+
+def pdf_of_pictures(*pages: Image.Image) -> bytes:
+    """What a scanner makes: pages that are only pictures."""
+    buffer = io.BytesIO()
+    canvas = Canvas(buffer, pagesize=A4, invariant=1)
+    for page in pages:
+        width = A4[0] - 40
+        height = width * page.height / page.width
+        canvas.drawImage(ImageReader(page), 20, A4[1] - height - 20, width, height)
+        canvas.showPage()
     canvas.save()
     return buffer.getvalue()
 
@@ -103,7 +135,34 @@ def samples() -> dict[str, bytes]:
         "empty.txt": b"",
         "broken.pdf": b"%PDF-1.7\nThis is not really a PDF.",
         "locked.pdf": pdf(["Secret page"], password="fake-password"),  # noqa: S106
-        "picture of a letter.pdf": scanned_pdf(),
+        "shapes only.pdf": scanned_pdf(),
+        "IMG_2041.jpg": picture_file(
+            picture(
+                [
+                    "PASAR RAYA CONTOH",
+                    "Resit pembelian",
+                    "Cadar katil dan bantal: RM 86.50",
+                    "Tarikh: 14 Februari 2026",
+                ],
+                tilt=1.5,
+            ),
+            "JPEG",
+        ),
+        "Screenshot 12.png": picture_file(
+            picture(["Your parcel PX-7731 will arrive on Friday.", "Driver: Test Person"], size=18),
+            "PNG",
+        ),
+        "scan_0110.pdf": pdf_of_pictures(
+            picture(["Paws Veterinary Clinic", "Vaccination certificate"]),
+            picture(
+                [
+                    "Animal: Biscuit, a three year old cat",
+                    "Rabies vaccine given on 8 April 2026",
+                    "Next dose is due in April 2027",
+                ],
+                tilt=-1,
+            ),
+        ),
     }
 
 

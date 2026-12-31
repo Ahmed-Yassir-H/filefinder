@@ -1,6 +1,6 @@
 [project]
 name = "filefinder"
-version = "0.4.0"
+version = "0.5.0"
 description = "A private desktop app that finds your files by meaning"
 readme = "README.md"
 license = "MIT"
@@ -10,9 +10,11 @@ dependencies = [
     "fastapi>=0.170",
     "numpy>=2.6.0",
     "onnxruntime>=1.32.0",
+    "pillow>=13.0.0",
     "pypdfium2>=5.16.1",
     "python-docx>=1.2.0",
     "pywebview>=6.2",
+    "tesserocr>=2.13.0",
     "tokenizers>=1.0.1",
     "uvicorn>=0.58",
     "watchdog>=7.1.1",
@@ -60,7 +62,7 @@ module = "webview.*"
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
-module = ["onnxruntime.*", "pypdfium2.*", "reportlab.*"]
+module = ["onnxruntime.*", "pypdfium2.*", "reportlab.*", "tesserocr.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

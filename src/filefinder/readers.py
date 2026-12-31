@@ -17,14 +17,21 @@ import docx
 import pypdfium2
 from docx.document import Document as DocxDocument
 from docx.table import Table, _Cell
+from PIL import Image
 
-SUPPORTED_EXTENSIONS = frozenset({".pdf", ".docx", ".txt", ".md"})
+from filefinder.ocr import LONGEST_SIDE, Ocr, PictureTooLarge, open_picture
+
+SUPPORTED_EXTENSIONS = frozenset({".pdf", ".docx", ".txt", ".md", ".jpg", ".jpeg", ".png"})
+PICTURE_EXTENSIONS = frozenset({".jpg", ".jpeg", ".png"})
 
 MAX_FILE_BYTES = 100 * 1024 * 1024
 MAX_PAGES = 3000
 MAX_TEXT_CHARS = 10_000_000
 MAX_UNZIPPED_BYTES = 300 * 1024 * 1024
 MAX_SECONDS = 120
+# Reading scans is much slower than reading text.
+MAX_SCAN_SECONDS = 600
+SCAN_DPI = 300
 MAX_TABLE_DEPTH = 5
 
 # The PDF library must not be used by two threads at once.
@@ -63,23 +70,28 @@ def clean(text: str) -> str:
     return _CONTROL.sub("", unicodedata.normalize("NFKC", text)).strip()
 
 
-def read_document(extension: str, data: bytes) -> Document:
+def read_document(extension: str, data: bytes, ocr: Ocr | None = None) -> Document:
+    """Read a file. Without `ocr`, scans and photos get the status "scan"."""
     if len(data) > MAX_FILE_BYTES:
         raise UnreadableDocument("too_large", "This file is too large to read.")
     if not data:
         return Document([], "empty", "This file is empty.")
     if extension == ".pdf":
-        document = _read_pdf(data)
+        document = _read_pdf(data, ocr)
     elif extension == ".docx":
         document = _read_docx(data)
     elif extension in (".txt", ".md"):
         document = _limited([Page(None, clean(_decode(data)))])
+    elif extension in PICTURE_EXTENSIONS:
+        document = _read_picture(data, ocr)
     else:
         raise ValueError(f"Unsupported file type: {extension}")
     if document.status == "ok" and not any(page.text for page in document.pages):
-        if extension == ".pdf":
-            message = "No text found. This looks like a scan, which FileFinder cannot read yet."
-            return Document([], "scan", message)
+        if extension == ".pdf" or extension in PICTURE_EXTENSIONS:
+            if ocr is None:
+                message = "This is a picture of text. The files for reading scans are missing."
+                return Document([], "scan", message)
+            return Document([], "no_text", "No readable text was found in this picture or scan.")
         return Document([], "empty", "This file has no text.")
     return document
 
@@ -108,7 +120,20 @@ def _decode(data: bytes) -> str:
         return data.decode("cp1252", errors="replace")
 
 
-def _read_pdf(data: bytes) -> Document:
+def _read_picture(data: bytes, ocr: Ocr | None) -> Document:
+    try:
+        image = open_picture(data)
+    except PictureTooLarge as error:
+        raise UnreadableDocument("too_large", "This picture is too large to read.") from error
+    except Exception as error:
+        # A damaged picture can fail in many different ways inside the library.
+        raise UnreadableDocument("broken", "This picture is damaged.") from error
+    if ocr is None:
+        return Document([])
+    return _limited([Page(None, clean(ocr.read(image)))])
+
+
+def _read_pdf(data: bytes, ocr: Ocr | None) -> Document:
     with _pdf_lock:
         try:
             pdf = pypdfium2.PdfDocument(data)
@@ -122,19 +147,20 @@ def _read_pdf(data: bytes) -> Document:
                 ) from error
             raise UnreadableDocument("broken", "This PDF is damaged.") from error
         try:
-            return _read_pdf_pages(pdf)
+            return _read_pdf_pages(pdf, ocr)
         finally:
             pdf.close()
 
 
-def _read_pdf_pages(pdf: pypdfium2.PdfDocument) -> Document:
-    deadline = time.monotonic() + MAX_SECONDS
+def _read_pdf_pages(pdf: pypdfium2.PdfDocument, ocr: Ocr | None) -> Document:
+    start = time.monotonic()
+    limit = MAX_SECONDS
     count = len(pdf)
     pages: list[Page] = []
     failed = 0
     total = 0
     for index in range(min(count, MAX_PAGES)):
-        if time.monotonic() > deadline or total > MAX_TEXT_CHARS:
+        if time.monotonic() - start > limit or total > MAX_TEXT_CHARS:
             break
         try:
             page = pdf[index]
@@ -144,6 +170,9 @@ def _read_pdf_pages(pdf: pypdfium2.PdfDocument) -> Document:
                     text = clean(text_page.get_text_bounded())
                 finally:
                     text_page.close()
+                if not text and ocr is not None and _has_content(page):
+                    limit = MAX_SCAN_SECONDS
+                    text = clean(ocr.read(_page_picture(page)))
             finally:
                 page.close()
         except pypdfium2.PdfiumError:
@@ -159,6 +188,18 @@ def _read_pdf_pages(pdf: pypdfium2.PdfDocument) -> Document:
     if failed:
         return Document(pages, "partial", f"{failed} of {count} pages could not be read.")
     return _limited(pages)
+
+
+def _has_content(page: pypdfium2.PdfPage) -> bool:
+    """False for a blank page, which would only waste time."""
+    return next(iter(page.get_objects(max_depth=1)), None) is not None
+
+
+def _page_picture(page: pypdfium2.PdfPage) -> Image.Image:
+    # A page can claim to be any size, so limit how large its picture gets.
+    scale = min(SCAN_DPI / 72, LONGEST_SIDE / max(*page.get_size(), 1))
+    picture: Image.Image = page.render(scale=scale, grayscale=True).to_pil()
+    return picture
 
 
 def _read_docx(data: bytes) -> Document:

@@ -74,7 +74,11 @@ def test_samples_are_searchable_and_never_changed(
         "empty.txt": "empty",
         "broken.pdf": "broken",
         "locked.pdf": "protected",
-        "picture of a letter.pdf": "scan",
+        # Nothing here can read scans. See test_ocr.py for that.
+        "shapes only.pdf": "scan",
+        "scan_0110.pdf": "scan",
+        "IMG_2041.jpg": "scan",
+        "Screenshot 12.png": "scan",
     }
     store.remove_folder(store.folders()[0].id)
     assert fingerprint() == before

@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from filefinder.chunking import chunk_pages
+from filefinder.ocr import Ocr
 from filefinder.readers import (
     MAX_FILE_BYTES,
     SUPPORTED_EXTENSIONS,
@@ -130,6 +131,7 @@ def scan_folder(
     folder: Folder,
     data_dir: Path,
     *,
+    ocr: Ocr | None = None,
     should_stop: Callable[[], bool] = lambda: False,
     on_progress: Callable[[int, int], None] = lambda done, total: None,
 ) -> None:
@@ -157,7 +159,9 @@ def scan_folder(
     total = len(listing.files)
     on_progress(0, total)
     for done, path in enumerate(listing.files, start=1):
-        if should_stop() or not _update_file(store, folder, path, known.get(str(path)), renames):
+        if should_stop() or not _update_file(
+            store, folder, path, known.get(str(path)), renames, ocr
+        ):
             return
         on_progress(done, total)
     store.remove_files(renames.not_found())
@@ -193,11 +197,19 @@ class _Renames:
 
 
 def _update_file(
-    store: Store, folder: Folder, path: Path, old: FileRecord | None, renames: _Renames
+    store: Store,
+    folder: Folder,
+    path: Path,
+    old: FileRecord | None,
+    renames: _Renames,
+    ocr: Ocr | None,
 ) -> bool:
     """Index one file if needed. False means the folder has been removed."""
     size = modified_ns = 0
     digest = ""
+    if old is not None and old.status == "scan" and ocr is not None:
+        # It could not be read before, because reading scans was not set up.
+        old = None
 
     def save(status: str, message: str) -> bool:
         record = FileRecord(str(path), size, modified_ns, digest, status, message)
@@ -233,7 +245,7 @@ def _update_file(
         if store.rename_file(previous.path, moved):
             return True
     try:
-        document = read_document(path.suffix.lower(), data)
+        document = read_document(path.suffix.lower(), data, ocr)
     except UnreadableDocument as error:
         return save(error.status, str(error))
     record = FileRecord(str(path), size, modified_ns, digest, document.status, document.message)

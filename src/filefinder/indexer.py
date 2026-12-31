@@ -13,6 +13,7 @@ from pathlib import Path
 
 from filefinder.chunking import split_parts
 from filefinder.embedder import Embedder
+from filefinder.ocr import Ocr
 from filefinder.scanner import scan_folder
 from filefinder.store import Part, Store
 
@@ -43,10 +44,17 @@ class Progress:
 
 
 class Indexer:
-    def __init__(self, store: Store, data_dir: Path, embedder: Embedder | None) -> None:
+    def __init__(
+        self,
+        store: Store,
+        data_dir: Path,
+        embedder: Embedder | None,
+        ocr: Ocr | None = None,
+    ) -> None:
         self._store = store
         self._data_dir = data_dir
         self._embedder = embedder
+        self._ocr = ocr
         self._queue: queue.Queue[int | None] = queue.Queue()
         self._stop = threading.Event()
         self._running = threading.Event()  # cleared while paused
@@ -151,6 +159,7 @@ class Indexer:
                 self._store,
                 folder,
                 self._data_dir,
+                ocr=self._ocr,
                 should_stop=self._closing,
                 on_progress=lambda done, total: self._set(Stage.READING, done, total),
             )
