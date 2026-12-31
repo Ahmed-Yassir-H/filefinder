@@ -11,6 +11,7 @@ from pathlib import Path
 import uvicorn
 
 from filefinder.app import create_app
+from filefinder.paths import data_dir
 from filefinder.security import new_token
 
 LOCALHOST = "127.0.0.1"
@@ -47,6 +48,14 @@ def wait_until_started(server: uvicorn.Server, thread: threading.Thread) -> None
         time.sleep(0.02)
 
 
+def choose_folder() -> str | None:
+    """Show the computer's own folder picker."""
+    import webview
+
+    chosen = webview.windows[0].create_file_dialog(webview.FileDialog.FOLDER)
+    return str(chosen[0]) if chosen else None
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="filefinder")
     parser.add_argument(
@@ -62,7 +71,13 @@ def main() -> None:
     sock = open_socket(chosen_port())
     host = f"{LOCALHOST}:{sock.getsockname()[1]}"
     token = new_token()
-    app = create_app(token=token, host=host, static_dir=INTERFACE_DIR)
+    app = create_app(
+        token=token,
+        host=host,
+        static_dir=INTERFACE_DIR,
+        data_dir=data_dir(),
+        pick_folder=None if args.no_window else choose_folder,
+    )
     server = uvicorn.Server(uvicorn.Config(app, log_level="warning", access_log=False))
 
     # The part after "#" is never sent over the network or written to logs.

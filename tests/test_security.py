@@ -4,6 +4,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
@@ -15,10 +16,16 @@ HOST = "127.0.0.1:8765"
 TOKEN = "test-token"
 
 
+def make_app(folder: Path) -> FastAPI:
+    return create_app(
+        token=TOKEN, host=HOST, static_dir=folder, data_dir=folder / "data", pick_folder=None
+    )
+
+
 @pytest.fixture
 def client(tmp_path: Path) -> Iterator[TestClient]:
     (tmp_path / "index.html").write_text("<h1>FileFinder</h1>", encoding="utf-8")
-    app = create_app(token=TOKEN, host=HOST, static_dir=tmp_path)
+    app = make_app(tmp_path)
     with TestClient(app, base_url=f"http://{HOST}") as test_client:
         yield test_client
 
@@ -26,7 +33,7 @@ def client(tmp_path: Path) -> Iterator[TestClient]:
 def test_correct_token_is_accepted(client: TestClient) -> None:
     response = client.get("/api/health", headers={TOKEN_HEADER: TOKEN})
     assert response.status_code == 200
-    assert response.json() == {"status": "ok", "version": __version__}
+    assert response.json() == {"status": "ok", "version": __version__, "can_browse": False}
 
 
 @pytest.mark.parametrize("token", [None, "", "wrong", TOKEN + "x"])
@@ -99,7 +106,7 @@ def test_usage_data_stays_off_even_if_the_environment_asks_for_it(
 ) -> None:
     monkeypatch.setenv("FASTAPI_OTEL_AUTO_CONFIGURE", "true")
     monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:9")
-    app = create_app(token=TOKEN, host=HOST, static_dir=tmp_path)
+    app = make_app(tmp_path)
     assert not app._native_telemetry.enabled()
     assert app._telemetry["auto_configure"] is False
 
