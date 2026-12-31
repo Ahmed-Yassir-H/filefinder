@@ -26,11 +26,14 @@ class Embedder(Protocol):
 
 class OnnxEmbedder:
     def __init__(self, model: Model) -> None:
+        # ONNX Runtime can report usage to Microsoft. This must be set before it is
+        # loaded, because it may report its own start before the call below.
+        os.environ["ORT_DISABLE_TELEMETRY"] = "1"
+
         # Imported here because loading these takes a moment.
         import onnxruntime
         from tokenizers import Tokenizer, Truncation
 
-        # The Windows version can report usage to Microsoft. Never allow that.
         onnxruntime.disable_telemetry_events()
 
         self.id = model.id

@@ -88,7 +88,7 @@ The plan was to use the sqlite-vec extension. In a test with 50,000 passages it 
 
 ## 13. The model is downloaded by a separate script
 
-The app contains no code that goes online. The script pins an exact version and checks its fingerprint. ONNX Runtime can report usage to Microsoft on Windows, so FileFinder turns that off.
+The app contains no code that goes online. The script pins an exact version and checks its fingerprint. ONNX Runtime can report usage to Microsoft on Windows, so FileFinder blocks that before loading it.
 
 ## 14. Events are hints, and scans find the truth
 

@@ -1,5 +1,8 @@
 """Only FileFinder's own window may use the local server."""
 
+import os
+import subprocess
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -131,3 +134,24 @@ def test_tokens_are_long_and_different() -> None:
     first, second = new_token(), new_token()
     assert first != second
     assert len(first) >= 43
+
+
+def test_usage_reports_are_off_before_the_model_library_loads() -> None:
+    """The library may report its own start, so switching it off afterwards is too late."""
+    script = """
+import os, sys
+class Watcher:
+    def find_spec(self, name, path=None, target=None):
+        if name == "onnxruntime":
+            print("reports off:", os.environ.get("ORT_DISABLE_TELEMETRY"))
+            sys.exit()
+sys.meta_path.insert(0, Watcher())
+from filefinder.embedder import OnnxEmbedder
+from filefinder.models import DEFAULT_MODEL
+OnnxEmbedder(DEFAULT_MODEL)
+"""
+    environment = {k: v for k, v in os.environ.items() if k != "ORT_DISABLE_TELEMETRY"}
+    result = subprocess.run(
+        [sys.executable, "-c", script], env=environment, capture_output=True, text=True, timeout=60
+    )
+    assert result.stdout.strip() == "reports off: 1", result.stderr

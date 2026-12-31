@@ -1,6 +1,6 @@
 # Security review
 
-Reviewed on 31 December 2026 for FileFinder 0.6.0, and updated the same day for 1.0.0. This is the project's own review, backed by automated tests. It is not an independent audit.
+Reviewed on 31 December 2026 for FileFinder 0.6.0, and updated the same day for 1.0.1. This is the project's own review, backed by automated tests. It is not an independent audit.
 
 ## What is protected
 
@@ -18,7 +18,7 @@ The user's documents, the search index made from them, and the questions they as
 | A document gives orders to the AI model | The model has no tools. Statements need a real quote and no new numbers | `test_answers.py` |
 | A file crashes or freezes a reader | Files are read in a helper process, which is stopped and replaced | `test_reader_process.py` |
 | Very large or packed files | Limits on size, pages, pixels, unpacked size and time | `test_readers.py`, `test_ocr.py` |
-| Data leaves the computer | No code that goes online, no usage reports, and Ollama's address is fixed | `test_real_app.py`, `test_meaning.py`, `test_answers.py` |
+| Data leaves the computer | No code that goes online, no usage reports, and Ollama's address is fixed | `test_real_app.py`, `test_meaning.py`, `test_answers.py`, `test_security.py` |
 | The user's files are changed | Files are opened for reading only | `test_scanner.py`, `test_api.py` |
 | Deleted data stays in the index | Secure deletion, and the index file is rebuilt | `test_store.py`, `test_api.py` |
 | A swapped model file | Downloads must match a fixed SHA-256 fingerprint | Checked by `get_model.py` |
@@ -29,6 +29,7 @@ The user's documents, the search index made from them, and the questions they as
 2. **A damaged index no longer stops the app from opening.** FileFinder makes a new one and says so.
 3. **Network use is now checked by asking the operating system**, for the app and its helper, while indexing and searching. Earlier tests watched only Python code.
 4. **Found later, in version 1.0.0:** if the helper process ended while it was still starting, the app could wait for up to 12 minutes. It now notices within a second.
+5. **Found later, fixed in version 1.0.1:** ONNX Runtime can report usage to Microsoft. Version 1.0.0 switched this off just after loading it, but the library's notes say it may report its own start before that. FileFinder now blocks it before loading. No connection was seen in tests, but they could not rule it out.
 
 ## Dependencies
 
