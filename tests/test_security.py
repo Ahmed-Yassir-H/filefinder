@@ -1,0 +1,110 @@
+"""Only FileFinder's own window may use the local server."""
+
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
+
+from filefinder import __version__
+from filefinder.app import create_app
+from filefinder.security import TOKEN_HEADER, new_token
+
+HOST = "127.0.0.1:8765"
+TOKEN = "test-token"
+
+
+@pytest.fixture
+def client(tmp_path: Path) -> Iterator[TestClient]:
+    (tmp_path / "index.html").write_text("<h1>FileFinder</h1>", encoding="utf-8")
+    app = create_app(token=TOKEN, host=HOST, static_dir=tmp_path)
+    with TestClient(app, base_url=f"http://{HOST}") as test_client:
+        yield test_client
+
+
+def test_correct_token_is_accepted(client: TestClient) -> None:
+    response = client.get("/api/health", headers={TOKEN_HEADER: TOKEN})
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok", "version": __version__}
+
+
+@pytest.mark.parametrize("token", [None, "", "wrong", TOKEN + "x"])
+def test_missing_or_wrong_token_is_rejected(client: TestClient, token: str | None) -> None:
+    headers = {} if token is None else {TOKEN_HEADER: token}
+    assert client.get("/api/health", headers=headers).status_code == 401
+
+
+@pytest.mark.parametrize("path", ["/api", "/api/", "/api/unknown", "/api//health"])
+def test_every_api_path_needs_the_token(client: TestClient, path: str) -> None:
+    assert client.get(path).status_code == 401
+
+
+@pytest.mark.parametrize(
+    "origin", ["https://evil.example", "http://localhost:8765", "http://127.0.0.1:9999", "null"]
+)
+def test_other_websites_are_rejected_even_with_the_token(client: TestClient, origin: str) -> None:
+    response = client.get("/api/health", headers={TOKEN_HEADER: TOKEN, "Origin": origin})
+    assert response.status_code == 403
+    assert "access-control-allow-origin" not in response.headers
+
+
+def test_own_origin_is_accepted(client: TestClient) -> None:
+    headers = {TOKEN_HEADER: TOKEN, "Origin": f"http://{HOST}"}
+    assert client.get("/api/health", headers=headers).status_code == 200
+
+
+@pytest.mark.parametrize("host", ["evil.example", "evil.example:8765", "localhost:8765"])
+@pytest.mark.parametrize("path", ["/", "/api/health"])
+def test_unexpected_host_is_rejected(client: TestClient, host: str, path: str) -> None:
+    response = client.get(path, headers={TOKEN_HEADER: TOKEN, "Host": host})
+    assert response.status_code == 403
+
+
+def test_websockets_are_refused(client: TestClient) -> None:
+    with pytest.raises(WebSocketDisconnect), client.websocket_connect("/api/health"):
+        pass
+
+
+def test_page_has_security_headers_and_no_secret(client: TestClient) -> None:
+    response = client.get("/")
+    assert response.status_code == 200
+    assert "default-src 'none'" in response.headers["content-security-policy"]
+    assert response.headers["x-frame-options"] == "DENY"
+    assert TOKEN not in response.text
+
+
+def test_rejections_also_have_security_headers(client: TestClient) -> None:
+    assert client.get("/api/health").headers["x-content-type-options"] == "nosniff"
+
+
+@pytest.mark.parametrize("path", ["/docs", "/redoc", "/openapi.json"])
+def test_online_docs_pages_are_off(client: TestClient, path: str) -> None:
+    assert client.get(path).status_code == 404
+
+
+def test_files_outside_the_interface_folder_are_not_served(
+    client: TestClient, tmp_path: Path
+) -> None:
+    secret = tmp_path.parent / "outside.txt"
+    secret.write_text("private", encoding="utf-8")
+    for path in ("/../outside.txt", "/%2e%2e/outside.txt", "/..%5coutside.txt"):
+        response = client.get(path)
+        assert response.status_code == 404
+        assert "private" not in response.text
+
+
+def test_usage_data_stays_off_even_if_the_environment_asks_for_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("FASTAPI_OTEL_AUTO_CONFIGURE", "true")
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:9")
+    app = create_app(token=TOKEN, host=HOST, static_dir=tmp_path)
+    assert not app._native_telemetry.enabled()
+    assert app._telemetry["auto_configure"] is False
+
+
+def test_tokens_are_long_and_different() -> None:
+    first, second = new_token(), new_token()
+    assert first != second
+    assert len(first) >= 43
