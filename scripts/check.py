@@ -19,17 +19,22 @@ def python(*args: str) -> list[str]:
     return [sys.executable, "-m", *args]
 
 
+def program(name: str) -> str:
+    path = shutil.which(name)
+    if path is None:
+        raise SystemExit(f"{name} was not found. See README.md, then open a new terminal.")
+    return path
+
+
 def npm(script: str) -> list[str]:
-    program = shutil.which("npm")
-    if program is None:
-        raise SystemExit("npm was not found. Install Node.js, then open a new terminal.")
-    return [program, "run", script]
+    return [program("npm"), "run", script]
 
 
 # These wait for real events, so they run beside the other tests to save time.
 SLOW_TESTS = ("tests/test_watcher.py", "tests/test_api.py")
 
 CHECKS: list[Check] = [
+    ("Package list is current", [program("uv"), "lock", "--check"], ROOT),
     ("Python lint", python("ruff", "check", "."), ROOT),
     ("Python format", python("ruff", "format", "--check", "."), ROOT),
     ("Python types", python("mypy"), ROOT),

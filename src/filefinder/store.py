@@ -462,7 +462,10 @@ class Store:
         copy = self._vector_copy()
         if not copy.parts:
             return []
-        scores = copy.vectors @ query
+        # NumPy sometimes warns about invalid numbers here although every number is
+        # valid and the result is right. Saved vectors are always checked first.
+        with np.errstate(invalid="ignore"):
+            scores = copy.vectors @ query
         best: dict[int, Match] = {}
         for index in np.argsort(-scores, kind="stable"):
             score = float(scores[index])
