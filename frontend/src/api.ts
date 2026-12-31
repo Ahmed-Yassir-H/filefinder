@@ -1,8 +1,12 @@
 const TOKEN_KEY = "filefinder-token";
 
+export type Theme = "system" | "light" | "dark";
+export type Mode = "combined" | "keyword" | "meaning";
+
 export interface Health {
   version: string;
   can_browse: boolean;
+  theme: Theme;
 }
 
 export interface Folder {
@@ -17,6 +21,7 @@ export interface Progress {
   done: number;
   total: number;
   meaning: "ready" | "not_installed" | "failed";
+  paused: boolean;
 }
 
 export interface Problem {
@@ -24,11 +29,22 @@ export interface Problem {
   message: string;
 }
 
+export interface Query {
+  text: string;
+  mode: Mode;
+  extensions: string[];
+  folder_id: number | null;
+  /** Dates such as 2026-12-31. Both days are included. */
+  modified_from: string | null;
+  modified_to: string | null;
+}
+
 export interface Hit {
   file_id: number;
   name: string;
   path: string;
   page: number | null;
+  modified_ms: number;
   snippet: { text: string; match: boolean }[];
   by_words: boolean;
   by_meaning: boolean;
@@ -39,8 +55,6 @@ export interface SearchResults {
   all_words: boolean;
   used_meaning: boolean;
 }
-
-export type Mode = "combined" | "keyword" | "meaning";
 
 /** Take the launch token out of the address, so it is no longer visible there. */
 export function rememberToken(): void {
@@ -70,12 +84,16 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 }
 
 export const getHealth = () => call<Health>("GET", "health");
+export const setTheme = (theme: Theme) => call<undefined>("PUT", "theme", { theme });
 export const getFolders = () => call<Folder[]>("GET", "folders");
 export const addFolder = (path: string) => call<undefined>("POST", "folders", { path });
 export const pickFolder = () => call<{ path: string | null }>("POST", "folders/pick");
 export const removeFolder = (id: number) => call<undefined>("DELETE", `folders/${id}`);
 export const startScan = () => call<undefined>("POST", "scan");
+export const pause = () => call<undefined>("POST", "pause");
+export const resume = () => call<undefined>("POST", "resume");
 export const getProgress = () => call<Progress>("GET", "progress");
 export const getProblems = () => call<Problem[]>("GET", "problems");
-export const search = (text: string, mode: Mode) =>
-  call<SearchResults>("POST", "search", { text, mode });
+export const search = (query: Query) => call<SearchResults>("POST", "search", query);
+export const openFile = (id: number) => call<undefined>("POST", `files/${id}/open`);
+export const deleteAllData = () => call<undefined>("DELETE", "data");

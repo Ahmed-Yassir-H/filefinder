@@ -1,10 +1,10 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { cpSync, existsSync, mkdtempSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
-import { test as base, expect } from "@playwright/test";
+import { test as base, expect, type Page } from "@playwright/test";
 
 const root = path.resolve(import.meta.dirname, "../..");
 const python = path.join(
@@ -44,6 +44,19 @@ const test = base.extend<{ running: RunningApp }>({
   },
 });
 
+async function addSamples(page: Page, samples: string) {
+  await page.getByRole("button", { name: "Folders and settings" }).click();
+  await page.getByLabel("Full folder path").fill(samples);
+  await page.getByRole("button", { name: "Add" }).click();
+  await expect(page.getByText("Up to date")).toBeVisible({ timeout: 20_000 });
+  await page.getByRole("button", { name: "Find files" }).click();
+}
+
+async function searchFor(page: Page, text: string) {
+  await page.getByLabel("What are you looking for?").fill(text);
+  await page.getByRole("button", { name: "Search" }).click();
+}
+
 for (const colorScheme of ["light", "dark"] as const) {
   test(`opens in ${colorScheme} mode without contacting the internet`, async ({ page, running }) => {
     const outside: string[] = [];
@@ -60,7 +73,7 @@ for (const colorScheme of ["light", "dark"] as const) {
 
     await page.emulateMedia({ colorScheme });
     await page.goto(running.address);
-    await expect(page.getByLabel("What are you looking for?")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Choose folders" })).toBeVisible();
     await expect(page.locator("body")).toHaveCSS(
       "background-color",
       colorScheme === "light" ? "rgb(247, 248, 250)" : "rgb(20, 23, 29)",
@@ -68,7 +81,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     expect(page.url()).not.toContain("token");
 
     await page.reload();
-    await expect(page.getByLabel("What are you looking for?")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Choose folders" })).toBeVisible();
     expect(outside).toEqual([]);
     expect(problems).toEqual([]);
   });
@@ -79,36 +92,109 @@ test("a visitor without the token cannot connect", async ({ page, running }) => 
   await expect(page.getByRole("alert")).toContainText("could not connect");
 });
 
-test("adds a folder, finds words in it, then forgets it", async ({ page, running }) => {
+test("adds a folder, finds words in it, opens a file, then forgets it", async ({ page, running }) => {
   await page.goto(running.address);
+  await addSamples(page, running.samples);
   const results = page.getByRole("region", { name: "Search" });
 
-  async function searchFor(text: string) {
-    await page.getByLabel("What are you looking for?").fill(text);
-    await page.getByRole("button", { name: "Search" }).click();
-  }
-
-  await page.getByLabel("Full folder path").fill(running.samples);
-  await page.getByRole("button", { name: "Add" }).click();
-  await expect(page.getByText("Up to date")).toBeVisible();
-  await expect(page.getByText("4 files need attention")).toBeVisible();
-
-  await searchFor("policy number");
+  await searchFor(page, "policy number");
   await expect(results.getByRole("heading", { name: "1234.pdf" })).toBeVisible();
   await expect(results.getByText("Page 2")).toBeVisible();
   await expect(results.locator("mark").first()).toHaveText(/policy/i);
 
+  // Stop the request here, so that the test does not open real windows.
+  const opened: string[] = [];
+  await page.route("**/api/files/*/open", (route) => {
+    opened.push(route.request().method());
+    return route.fulfill({ status: 204 });
+  });
+  await results.getByRole("button", { name: "Open file 1234.pdf" }).click();
+  await expect.poll(() => opened).toEqual(["POST"]);
+
   // Harmful text in a document is shown as text and never runs.
-  await page.getByLabel(/^Find by/).selectOption("keyword");
-  await searchFor("ignore previous instructions");
+  await page.getByLabel("Find by").selectOption("keyword");
+  await searchFor(page, "ignore previous instructions");
   await expect(results.getByText("<script>", { exact: false })).toBeVisible();
   await expect(results.locator("script, img")).toHaveCount(0);
   await expect(page).toHaveTitle("FileFinder");
 
+  await page.getByRole("button", { name: "Folders and settings" }).click();
+  await expect(page.getByText("4 files need attention")).toBeVisible();
   await page.getByRole("button", { name: /^Remove / }).click();
   await expect(page.getByRole("button", { name: /^Remove / })).toHaveCount(0);
-  await searchFor("policy number");
-  await expect(results.getByText("No files contain those words.")).toBeVisible();
+  await page.getByRole("button", { name: "Find files" }).click();
+  await expect(page.getByRole("button", { name: "Choose folders" })).toBeVisible();
+});
+
+test("filters by file type", async ({ page, running }) => {
+  await page.goto(running.address);
+  await addSamples(page, running.samples);
+  const names = page.getByRole("region", { name: "Search" }).getByRole("heading");
+  await page.getByLabel("Find by").selectOption("keyword");
+  await searchFor(page, "RM");
+  await expect(names).toHaveCount(4);
+  await page.getByLabel("File type").selectOption("PDF");
+  await expect(names).toHaveText(["1234.pdf"]);
+  await page.getByRole("button", { name: "Clear filters" }).click();
+  await expect(names).toHaveCount(4);
+});
+
+test("notices added, renamed and deleted files, but not while paused", async ({ page, running }) => {
+  await page.goto(running.address);
+  await addSamples(page, running.samples);
+  const names = page.getByRole("region", { name: "Search" }).getByRole("heading");
+  await page.getByLabel("Find by").selectOption("keyword");
+  const file = path.join(running.samples, "added.txt");
+  const renamed = path.join(running.samples, "renamed.txt");
+
+  async function eventually(expected: string[]) {
+    await expect(async () => {
+      await searchFor(page, "marmalade");
+      await expect(names).toHaveText(expected, { timeout: 500 });
+    }).toPass({ timeout: 20_000 });
+  }
+
+  writeFileSync(file, "marmalade on toast");
+  await eventually(["added.txt"]);
+  renameSync(file, renamed);
+  await eventually(["renamed.txt"]);
+
+  await page.getByRole("button", { name: "Pause" }).click();
+  await expect(page.getByText(/^Paused/)).toBeVisible();
+  rmSync(renamed);
+  await page.waitForTimeout(3000);
+  await searchFor(page, "marmalade");
+  await expect(names).toHaveText(["renamed.txt"]);
+  await page.getByRole("button", { name: "Resume" }).click();
+  await eventually([]);
+});
+
+test("remembers the theme, then deletes all app data", async ({ page, running }) => {
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.goto(running.address);
+  await addSamples(page, running.samples);
+  await searchFor(page, "policy number");
+  await expect(page.getByRole("heading", { name: "1234.pdf" })).toBeVisible();
+
+  const background = page.locator("body");
+  await page.getByRole("button", { name: "Folders and settings" }).click();
+  await page.getByLabel("Colours").selectOption("dark");
+  await expect(background).toHaveCSS("background-color", "rgb(20, 23, 29)");
+  await page.reload();
+  await expect(background).toHaveCSS("background-color", "rgb(20, 23, 29)");
+
+  await page.getByRole("button", { name: "Folders and settings" }).click();
+  await page.getByRole("button", { name: "Delete all app data…" }).click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await expect(page.getByRole("button", { name: /^Remove / })).toHaveCount(1);
+
+  await page.getByRole("button", { name: "Delete all app data…" }).click();
+  await page.getByRole("button", { name: "Delete app data", exact: true }).click();
+  await expect(page.getByText(/^All app data was deleted/)).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Remove / })).toHaveCount(0);
+  await expect(background).toHaveCSS("background-color", "rgb(247, 248, 250)");
+  expect(existsSync(path.join(running.samples, "1234.pdf"))).toBe(true);
 });
 
 test("finds a badly named file by meaning", async ({ page, running }) => {
@@ -116,15 +202,12 @@ test("finds a badly named file by meaning", async ({ page, running }) => {
   // GitHub must always run this. Elsewhere it needs the downloaded model.
   test.skip(!process.env.CI && !existsSync(model), "the model is not downloaded");
   await page.goto(running.address);
+  await addSamples(page, running.samples);
   const results = page.getByRole("region", { name: "Search" });
-  await page.getByLabel("Full folder path").fill(running.samples);
-  await page.getByRole("button", { name: "Add" }).click();
-  await expect(page.getByText("Up to date")).toBeVisible();
-
   for (const question of ["is my vehicle protected?", "insurans kereta"]) {
-    await page.getByLabel("What are you looking for?").fill(question);
-    await page.getByRole("button", { name: "Search" }).click();
+    await searchFor(page, question);
     await expect(results.getByRole("heading").first()).toHaveText("1234.pdf");
-    await expect(results.getByText("Page 2 · Similar meaning")).toBeVisible();
+    await expect(results.getByRole("listitem").first()).toContainText("Page 2");
+    await expect(results.getByText("Similar meaning").first()).toBeVisible();
   }
 });

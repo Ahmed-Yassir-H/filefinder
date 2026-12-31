@@ -1,20 +1,62 @@
 import { useRef, useState, type FormEvent } from "react";
-import { search, type Hit, type Mode, type SearchResults } from "./api";
+import {
+  openFile,
+  search,
+  type Folder,
+  type Hit,
+  type Mode,
+  type Query,
+  type SearchResults,
+} from "./api";
+import { daysAgo } from "./dates";
+import type { Index } from "./useIndex";
 
-export function Search() {
+type When = "any" | "7" | "30" | "365" | "custom";
+
+interface Options {
+  mode: Mode;
+  type: string;
+  folder: string;
+  when: When;
+  from: string;
+  to: string;
+}
+
+const NO_FILTERS = { type: "", folder: "", when: "any", from: "", to: "" } as const;
+
+const TYPES = [
+  [".pdf", "PDF"],
+  [".docx", "Word"],
+  [".txt", "Text"],
+  [".md", "Markdown"],
+] as const;
+
+interface Props {
+  index: Index;
+  onChooseFolders: () => void;
+}
+
+export function Search({ index, onChooseFolders }: Props) {
   const [text, setText] = useState("");
-  const [mode, setMode] = useState<Mode>("combined");
+  const [options, setOptions] = useState<Options>({ mode: "combined", ...NO_FILTERS });
   const [results, setResults] = useState<SearchResults | null>(null);
   const [error, setError] = useState("");
   const latest = useRef(0);
+  const searched = useRef("");
 
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    if (!text.trim()) return;
+  /** A removed folder can no longer be used as a filter. */
+  function withoutRemovedFolder(chosen: Options): Options {
+    const exists = index.folders.some((folder) => String(folder.id) === chosen.folder);
+    return exists ? chosen : { ...chosen, folder: "" };
+  }
+
+  async function find(words: string, chosen: Options) {
+    if (!words.trim()) return;
+    searched.current = words;
     // Ignore an old answer that arrives after a newer search.
     const request = ++latest.current;
     try {
-      const found = await search(text, mode);
+      const found = await search(toQuery(words, withoutRemovedFolder(chosen)));
       if (request !== latest.current) return;
       setResults(found);
       setError("");
@@ -25,16 +67,56 @@ export function Search() {
     }
   }
 
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    void find(text, options);
+  }
+
+  /** Changing a filter updates the results of the last search straight away. */
+  function change(changes: Partial<Options>) {
+    const chosen = { ...options, ...changes };
+    setOptions(chosen);
+    void find(searched.current, chosen);
+  }
+
+  async function open(hit: Hit) {
+    setError("");
+    try {
+      await openFile(hit.file_id);
+    } catch (problem) {
+      setError((problem as Error).message);
+    }
+  }
+
+  // Until the first update arrives, it is not known whether there are folders.
+  if (index.progress && index.folders.length === 0) {
+    return (
+      <section aria-label="Search" className="welcome">
+        <h2>Choose what FileFinder may read</h2>
+        <p>
+          Pick one or more folders. FileFinder only reads them, and everything stays on this
+          computer.
+        </p>
+        <button type="button" className="primary" onClick={onChooseFolders}>
+          Choose folders
+        </button>
+      </section>
+    );
+  }
+
+  const shown = withoutRemovedFolder(options);
+  const filtered = Boolean(shown.type || shown.folder || shown.when !== "any");
+  const busy = index.progress !== null && index.progress.stage !== "idle";
+
   return (
     <section aria-label="Search">
-      <form role="search" onSubmit={(event) => void submit(event)}>
+      <form role="search" onSubmit={submit}>
+        <label htmlFor="query">What are you looking for?</label>
         <div className="row">
-          <label htmlFor="query" className="hidden">
-            What are you looking for?
-          </label>
           <input
             id="query"
             type="search"
+            autoFocus
             maxLength={500}
             placeholder="Ask a question or type a few words"
             value={text}
@@ -44,25 +126,24 @@ export function Search() {
             Search
           </button>
         </div>
-        <label>
-          Find by{" "}
-          <select value={mode} onChange={(event) => setMode(event.target.value as Mode)}>
-            <option value="combined">Meaning and exact words</option>
-            <option value="meaning">Meaning only</option>
-            <option value="keyword">Exact words only</option>
-          </select>
-        </label>
+        <Filters options={shown} folders={index.folders} onChange={change} />
       </form>
+
       {error && (
         <p role="alert" className="error">
           {error}
         </p>
       )}
-      <p role="status">{results && describe(results)}</p>
+      <p role="status">{results && describe(results, filtered, busy)}</p>
+      {filtered && (
+        <button type="button" onClick={() => change(NO_FILTERS)}>
+          Clear filters
+        </button>
+      )}
       {results && results.hits.length > 0 && (
         <ol className="results">
           {results.hits.map((hit) => (
-            <Result key={hit.file_id} hit={hit} />
+            <Result key={hit.file_id} hit={hit} onOpen={() => void open(hit)} />
           ))}
         </ol>
       )}
@@ -70,9 +151,111 @@ export function Search() {
   );
 }
 
-function describe({ hits, all_words, used_meaning }: SearchResults): string {
+interface FilterProps {
+  options: Options;
+  folders: Folder[];
+  onChange: (changes: Partial<Options>) => void;
+}
+
+function Filters({ options, folders, onChange }: FilterProps) {
+  return (
+    <div className="filters">
+      <label>
+        Find by
+        <select
+          value={options.mode}
+          onChange={(event) => onChange({ mode: event.target.value as Mode })}
+        >
+          <option value="combined">Meaning and exact words</option>
+          <option value="meaning">Meaning only</option>
+          <option value="keyword">Exact words only</option>
+        </select>
+      </label>
+      <label>
+        File type
+        <select value={options.type} onChange={(event) => onChange({ type: event.target.value })}>
+          <option value="">Any type</option>
+          {TYPES.map(([extension, name]) => (
+            <option key={extension} value={extension}>
+              {name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Last changed
+        <select
+          value={options.when}
+          onChange={(event) => onChange({ when: event.target.value as When })}
+        >
+          <option value="any">Any time</option>
+          <option value="7">Past 7 days</option>
+          <option value="30">Past 30 days</option>
+          <option value="365">Past year</option>
+          <option value="custom">Choose dates…</option>
+        </select>
+      </label>
+      {folders.length > 1 && (
+        <label>
+          Folder
+          <select
+            value={options.folder}
+            onChange={(event) => onChange({ folder: event.target.value })}
+          >
+            <option value="">All folders</option>
+            {folders.map((folder) => (
+              <option key={folder.id} value={folder.id}>
+                {folder.path}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {options.when === "custom" && (
+        <>
+          <label>
+            From
+            <input
+              type="date"
+              value={options.from}
+              onChange={(event) => onChange({ from: event.target.value })}
+            />
+          </label>
+          <label>
+            To
+            <input
+              type="date"
+              value={options.to}
+              onChange={(event) => onChange({ to: event.target.value })}
+            />
+          </label>
+        </>
+      )}
+    </div>
+  );
+}
+
+function toQuery(text: string, options: Options): Query {
+  const { mode, type, folder, when, from, to } = options;
+  const days = when === "any" || when === "custom" ? null : Number(when);
+  return {
+    text,
+    mode,
+    extensions: type ? [type] : [],
+    folder_id: folder ? Number(folder) : null,
+    modified_from: days ? daysAgo(days) : (when === "custom" && from) || null,
+    modified_to: (when === "custom" && to) || null,
+  };
+}
+
+function describe(results: SearchResults, filtered: boolean, busy: boolean): string {
+  const { hits, all_words, used_meaning } = results;
   if (hits.length === 0) {
-    return used_meaning ? "I couldn't find it in your files." : "No files contain those words.";
+    const nothing = used_meaning
+      ? "I couldn't find it in your files."
+      : "No files contain those words.";
+    if (busy) return `${nothing} Some files are still being read, so try again soon.`;
+    return filtered ? `${nothing} Try clearing the filters.` : nothing;
   }
   const count = hits.length === 1 ? "1 file" : `${hits.length} files`;
   if (!all_words && !hits.some((hit) => hit.by_meaning)) {
@@ -86,13 +269,21 @@ function reason({ by_words, by_meaning }: Hit): string {
   return by_words ? "Matching words" : "Similar meaning";
 }
 
-function Result({ hit }: { hit: Hit }) {
+function Result({ hit, onOpen }: { hit: Hit; onOpen: () => void }) {
+  const changed = new Date(hit.modified_ms).toLocaleDateString(undefined, { dateStyle: "medium" });
   return (
     <li>
-      <h2>{hit.name}</h2>
-      <p className="note">
-        {hit.page === null ? "No page numbers in this file type" : `Page ${hit.page}`} · {reason(hit)}
-      </p>
+      <div className="result-top">
+        <h2>{hit.name}</h2>
+        <button type="button" aria-label={`Open file ${hit.name}`} onClick={onOpen}>
+          Open file
+        </button>
+      </div>
+      <ul className="facts">
+        {hit.page !== null && <li>Page {hit.page}</li>}
+        <li>{reason(hit)}</li>
+        <li>Changed {changed}</li>
+      </ul>
       <p className="snippet">
         {hit.snippet.map((part, index) =>
           part.match ? <mark key={index}>{part.text}</mark> : <span key={index}>{part.text}</span>,
