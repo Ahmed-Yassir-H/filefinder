@@ -145,6 +145,10 @@ uv run filefinder
 
 Building the Windows installer needs [NSIS](https://nsis.sourceforge.io).
 
+## Code signing policy
+
+The installers are not signed yet. The [code signing policy](docs/code-signing-policy.md) explains the plan, who approves releases, and what happens to your data.
+
 ## Licence
 
 [MIT](LICENSE). The model [paraphrase-multilingual-MiniLM-L12-v2](https://huggingface.co/sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2) and the Tesseract language files use the Apache 2.0 licence. The installed app includes the licences of all its parts in `THIRD_PARTY_NOTICES.txt`.
