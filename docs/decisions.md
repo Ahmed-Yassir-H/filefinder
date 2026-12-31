@@ -56,9 +56,9 @@ Three versions were compared on the practice questions. All run on the computer 
 
 | Model | Size | MRR, combined, short pages | MRR, combined, long pages | No-answer refused |
 |---|---|---|---|---|
-| multilingual-e5-small, compressed | 113 MB | 0.85 | 0.69 | 0 of 12 |
+| multilingual-e5-small, compressed | 113 MB | 0.85 | 0.74 | 0 of 12 |
 | multilingual-e5-small, full | 449 MB | 0.89 | 0.78 | 0 of 12 |
-| **multilingual MiniLM, compressed** | 113 MB | **0.92** | **0.89** | 7 to 8 of 12 |
+| **multilingual MiniLM, compressed** | 113 MB | **0.92** | **0.91** | 7 to 8 of 12 |
 
 MiniLM was chosen. The plan expected E5 to win, but E5 gives related and unrelated text almost the same score, so it cannot tell when there is no answer.
 
@@ -67,6 +67,8 @@ MiniLM was chosen. The plan expected E5 to win, but E5 gives related and unrelat
 ## 10. Small parts for meaning, larger chunks for words
 
 MiniLM reads only about 128 word pieces at once, so each chunk is split into parts of up to 300 characters. The result shows the part that matched.
+
+**One at a time:** the compressed model gives a text slightly different numbers when others are processed beside it. A test on another processor showed this clearly. Parts are therefore processed alone, so the same text always gets the same result.
 
 **Trade-off:** more parts take more time and space to index.
 

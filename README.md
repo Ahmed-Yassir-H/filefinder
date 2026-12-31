@@ -25,8 +25,8 @@ These compare the ways of searching on 40 fake documents and 58 questions in Eng
 | Search | Right file in top 5 | MRR | No-answer questions refused |
 |---|---|---|---|
 | Exact words | 33% | 0.30 to 0.31 | 9 of 12 |
-| Meaning | 91% | 0.84 to 0.86 | 7 to 8 of 12 |
-| Combined | 96% to 98% | 0.89 to 0.92 | 7 to 8 of 12 |
+| Meaning | 91% | 0.86 | 7 to 8 of 12 |
+| Combined | 96% to 98% | 0.91 to 0.92 | 7 to 8 of 12 |
 
 Ranges cover short pages and longer pages with unrelated text. MRR shows how near the top the right file is, where 1 is perfect. Run it yourself with `uv run python evaluation/evaluate.py`.
 

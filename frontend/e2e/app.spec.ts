@@ -217,11 +217,13 @@ test("finds a badly named file by meaning", async ({ page, running }) => {
 
 test("reads a scan, and offers AI answers only after they are turned on", async ({ page, running }) => {
   // The pretend model stands in for Ollama, which is not on every computer.
-  await page.route("**/api/answers", async (route) => {
-    if (route.request().method() !== "GET") return route.fallback();
-    const response = await route.fetch();
-    const settings = (await response.json()) as { enabled: boolean };
-    return route.fulfill({ json: { ...settings, state: settings.enabled ? "ready" : null } });
+  let enabled = false;
+  await page.route("**/api/answers", (route) => {
+    if (route.request().method() === "GET") {
+      return route.fulfill({ json: { enabled, state: enabled ? "ready" : null } });
+    }
+    enabled = true;
+    return route.fallback();
   });
   await page.route("**/api/answer", (route) =>
     route.fulfill({

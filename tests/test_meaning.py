@@ -296,7 +296,7 @@ def test_real_model_gives_the_same_result_alone_or_in_a_group(real: LazyEmbedder
     short, long = "A car", "A much longer sentence about many different things. " * 5
     alone = real.embed_passages([short])[0]
     grouped = real.embed_passages([short, long])[0]
-    assert float(alone @ grouped) > 0.99
+    assert np.array_equal(alone, grouped)
 
 
 @needs_model
