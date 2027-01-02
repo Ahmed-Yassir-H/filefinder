@@ -8,6 +8,8 @@ Measured on 31 December 2026 with FileFinder 0.6.0, on a Windows 11 laptop (Inte
 
 **Why the score is fair:** the search settings were frozen first. The questions were then written and saved in Git (commit `74433a6`) before the first scoring run. Nothing was changed afterwards because of the results. The first attempt to run it stopped on a missing import before any question was asked.
 
+The history of this project was tidied up once, on 2 January 2027. Some commit messages and documents became shorter, and most commits got a new number, so the number above was updated. The questions, the settings, the results, and the order and dates of all commits stayed the same.
+
 | Search | Right file first | Recall@5 | Likely range | MRR | Right page | No-answer refused | Typical time |
 |---|---|---|---|---|---|---|---|
 | Exact words | 39% | 48% | 34% to 59% | 0.42 | 15 of 15 | 13 of 16 | 6 ms |
